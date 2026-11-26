@@ -1,6 +1,7 @@
 import { CustomEditor, type CustomEditorOptions } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { stripAnsi, swapBorderEnds } from "./ansi.ts";
+import { turnLive } from "./footer.ts";
 
 /**
  * Closed, rounded input editor.
@@ -15,6 +16,12 @@ import { stripAnsi, swapBorderEnds } from "./ansi.ts";
  *
  *   ── ✻ Working… ──────────────────── gpt-5.6-sol
  *
+ * While a turn is running (the embedded working status is live), the border
+ * is drawn from turn statistics instead: spinner + live token count +
+ * elapsed seconds, with the model id still right-aligned:
+ *
+ *   ── ⠸ Working… (↓ 113 tokens · 16s) ────── gpt-5.6-sol
+ *
  * Scroll indicators ("↑ N more") drawn inside the border rows are preserved.
  *
  * When the autocomplete dropdown is open the stock render order is
@@ -25,6 +32,54 @@ export class FrameEditor extends CustomEditor {
 	/** Injected by the extension so the top border can show the active model. */
 	modelProvider: (() => string | undefined) | undefined;
 
+	/** Theme-aware colorization; injected by the extension (footer theme). Absent → plain text. */
+	colorProvider: ((token: string, text: string) => string) | undefined;
+
+	private spinFrame = 0;
+
+	private static readonly SPIN = ["◐", "◓", "◑", "◒"] as const;
+
+	private colorize(token: string, text: string): string {
+		try {
+			return this.colorProvider?.(token, text) ?? text;
+		} catch {
+			return text;
+		}
+	}
+
+	/**
+	 * Working top border: spinner + live tokens + elapsed seconds. Drawn only
+	 * while a turn is running (started, not yet settled); returns undefined
+	 * otherwise so the idle border keeps its stock shape.
+	 */
+	private renderRunningBorder(width: number): string | undefined {
+		const { startedAt, settledMs, outputTokens, liveTokens } = turnLive;
+		if (startedAt === undefined || settledMs !== undefined) return undefined;
+		this.spinFrame = (this.spinFrame + 1) % FrameEditor.SPIN.length;
+		const spin = this.colorize("accent", FrameEditor.SPIN[this.spinFrame]!);
+		const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+		const tokens = outputTokens + liveTokens;
+		const head = `${spin} Working…`;
+		const detail = this.colorize("muted", `(↓ ${tokens} tokens · ${secs}s)`);
+		const model = this.modelProvider?.();
+		const candidates: { left: string; right: string }[] = [];
+		if (model) candidates.push({ left: `${head} ${detail}`, right: ` ${model} ` });
+		candidates.push({ left: `${head} ${detail}`, right: "" }, { left: head, right: "" });
+		for (const { left, right } of candidates) {
+			const leftW = visibleWidth(left);
+			const rightW = visibleWidth(right);
+			// "── " prefix (3) + filler (≥1) + tail "─" (1) must fit.
+			if (5 + leftW + rightW > width) continue;
+			const fillerW = Math.max(1, width - 4 - leftW - rightW);
+			return (
+				this.borderColor("── ") +
+				left +
+				this.borderColor("─".repeat(fillerW) + right + "─")
+			);
+		}
+		return this.borderColor("─".repeat(Math.max(2, width)));
+	}
+
 	/** True when a line is a plain `───` border row (after stripping ANSI). */
 	private isBorderRow(line: string): boolean {
 		const plain = stripAnsi(line);
@@ -32,6 +87,8 @@ export class FrameEditor extends CustomEditor {
 	}
 
 	override renderTopBorder(width: number, hiddenLineCount: number): string {
+		const running = this.renderRunningBorder(width);
+		if (running) return running;
 		const base = super.renderTopBorder(width, hiddenLineCount);
 		const model = this.modelProvider?.();
 		if (!model) return base;

@@ -35,9 +35,16 @@ function installEditor(ctx: ExtensionContext, config: PiFrameConfig): void {
 			embedWorkingStatus: true,
 		});
 		editor.modelProvider = () => ctx.model?.id;
+		editor.colorProvider = (token, text) =>
+			frameTheme?.fg(token as Parameters<typeof frameTheme.fg>[0], text) ?? text;
 		return editor;
 	});
 }
+
+/** Minimal structural view of the full theme handed to footer factories. */
+type FooterTheme = { fg: (token: string, text: string) => string };
+/** Captured when the footer factory first renders; feeds editor colorProvider. */
+let frameTheme: FooterTheme | undefined;
 
 let footerTui: { requestRender(): void } | undefined;
 
@@ -46,6 +53,7 @@ function installFooter(ctx: ExtensionContext, config: PiFrameConfig): void {
 	ctx.ui.setFooter((tui, theme, footerData) => {
 		footerTui = tui;
 		const unsubscribe = footerData.onBranchChange(() => tui.requestRender());
+		frameTheme = theme as unknown as FooterTheme;
 		const fg = (token: string, text: string) =>
 			theme.fg(token as Parameters<typeof theme.fg>[0], text);
 		return {
@@ -208,6 +216,7 @@ export default function (pi: ExtensionAPI) {
 		// before its first token leaves no reading (we do NOT backfill the
 		// previous step's value; per-turn averages are unaffected).
 		turnLive.ttftLastMs = undefined;
+		turnLive.liveTokens = 0;
 	});
 
 	pi.on("message_update", (event) => {
@@ -219,6 +228,13 @@ export default function (pi: ExtensionAPI) {
 			turnLive.ttftLastMs = ttft;
 			turnLive.ttftSumMs += ttft;
 			turnLive.ttftSamples += 1;
+		}
+		// Live token count for the Working indicator. Anthropic reports
+		// cumulative output_tokens on message_delta (real-time); OpenAI-style
+		// providers only report usage at the end, so it steps up per message_end.
+		const message = event.message as { role?: string; usage?: { output?: number } };
+		if (message.role === "assistant" && typeof message.usage?.output === "number") {
+			turnLive.liveTokens = message.usage.output;
 		}
 	});
 
@@ -233,6 +249,7 @@ export default function (pi: ExtensionAPI) {
 			stepStartedAt = 0;
 		}
 		turnLive.outputTokens += message.usage?.output ?? 0;
+		turnLive.liveTokens = 0;
 	});
 
 	pi.on("tool_execution_end", (event) => {

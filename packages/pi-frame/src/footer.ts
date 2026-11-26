@@ -182,6 +182,8 @@ export interface TurnLive {
 	ttftSamples: number;
 	/** Output tokens reported by message_end usage, summed over the turn. */
 	outputTokens: number;
+	/** Streaming tokens from the in-flight step's partial usage (message_update); reset at each message_end. */
+	liveTokens: number;
 	/** Streaming time (post-TTFT) accumulated from settled steps. */
 	streamMs: number;
 	modelMs: number;
@@ -198,6 +200,7 @@ export function freshTurn(): TurnLive {
 		ttftSumMs: 0,
 		ttftSamples: 0,
 		outputTokens: 0,
+		liveTokens: 0,
 		streamMs: 0,
 		modelMs: 0,
 		toolMs: 0,
@@ -298,12 +301,8 @@ function segmentText(id: SegmentId, ctx: FooterCtx, footerData: FooterData, fg: 
 		case "turn": {
 			const t = turnLive;
 			const running = t.startedAt !== undefined && t.settledMs === undefined;
-			const wall = running && t.startedAt !== undefined ? Math.max(0, Date.now() - t.startedAt) : t.settledMs;
-			if (wall === undefined) return null;
 			const sep = tint(fg, "dim", " · ");
-			const parts = [
-				`${tint(fg, running ? "warning" : "dim", `⏱ ${fmtTurnDur(wall)}`)}`,
-			];
+			const parts: string[] = [];
 			if (t.ttftLastMs !== undefined) {
 				parts.push(tint(fg, "dim", `TTFT ${(t.ttftLastMs / 1000).toFixed(1)}s`));
 			} else if (running) {
@@ -311,7 +310,7 @@ function segmentText(id: SegmentId, ctx: FooterCtx, footerData: FooterData, fg: 
 			}
 			const tps = liveTps(t);
 			if (tps !== undefined) parts.push(tint(fg, "dim", `${Math.round(tps)} tok/s`));
-			return parts.join(sep);
+			return parts.length > 0 ? parts.join(sep) : null;
 		}
 		case "title": {
 			const name = ctx.sessionManager.getSessionName();
