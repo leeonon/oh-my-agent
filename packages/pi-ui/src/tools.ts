@@ -13,7 +13,7 @@ import {
   createWriteToolDefinition,
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
-import { renderBashBoxCall, renderBashBoxResult } from "./bash-box.ts";
+import { renderBashCall, renderBashResult } from "./bash-box.ts";
 import {
   renderEditBoxCall,
   renderEditBoxResult,
@@ -115,8 +115,8 @@ export function registerToolRender(pi: ExtensionAPI): void {
       );
     },
     renderShell: "self",
-    renderCall: renderBashBoxCall,
-    renderResult: renderBashBoxResult,
+    renderCall: renderBashCall,
+    renderResult: renderBashResult,
   });
 
   const edit = createEditToolDefinition(process.cwd());

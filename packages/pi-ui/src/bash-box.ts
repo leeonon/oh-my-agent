@@ -16,7 +16,16 @@
 
 import type { BashToolInput, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
-import { closeActiveBatches } from "./batch.ts";
+import {
+  closeActiveBatches,
+  EMPTY_BATCH_COMPONENT,
+  hasOpenBatch,
+  isBatchMember,
+  registerBatchCall,
+  renderBatchAwareCall,
+} from "./batch.ts";
+import { batchAwareResult } from "./tool-result.ts";
+import { oneLine } from "./tool-call.ts";
 import {
   boxBlankLine,
   boxInsetLabel,
@@ -193,6 +202,34 @@ function emptyBodyText(status: BashTerminalStatus | undefined, isError: boolean)
 }
 
 // ── Call renderer ────────────────────────────────────────────────────────────
+
+/** Bash joins an open batch panel; a standalone bash keeps its box. */
+export function renderBashCall(
+  args: BashToolInput,
+  theme: Theme,
+  context: ToolCallContext,
+): Component {
+  if (hasOpenBatch()) {
+    try {
+      const cmd = oneLine(typeof args?.command === "string" ? args.command : "");
+      const info = registerBatchCall("bash", cmd, context);
+      if (!info.isLeader) return EMPTY_BATCH_COMPONENT;
+      return renderBatchAwareCall(theme, info.batch, context);
+    } catch {
+      return EMPTY_BATCH_COMPONENT;
+    }
+  }
+  return renderBashBoxCall(args, theme, context);
+}
+
+/** Results route to the batch registry when the call joined a panel;
+ *  expanded view keeps the full box (footer + output live in the result). */
+export const renderBashResult: RenderResultFn = (result, options, theme, context) => {
+  if (isBatchMember(context?.toolCallId) && (!options.expanded || hasOpenBatch())) {
+    return batchAwareResult("bash")(result, options, theme, context);
+  }
+  return renderBashBoxResult(result, options, theme, context);
+};
 
 export function renderBashBoxCall(
   args: BashToolInput,

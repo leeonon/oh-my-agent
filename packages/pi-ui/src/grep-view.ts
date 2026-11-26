@@ -1,6 +1,14 @@
 import type { GrepToolInput, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
-import { closeActiveBatches } from "./batch.ts";
+import {
+  closeActiveBatches,
+  EMPTY_BATCH_COMPONENT,
+  hasOpenBatch,
+  isBatchMember,
+  registerBatchCall,
+  renderBatchAwareCall,
+} from "./batch.ts";
+import { batchAwareResult } from "./tool-result.ts";
 import { fitLine, fitLines } from "./fit-line.ts";
 import { stateMemo } from "./memo-lines.ts";
 import { getConfig } from "./config.ts";
@@ -132,7 +140,28 @@ export function renderGrepTree(
 
 const EMPTY: Component = { render: () => [], invalidate() {} };
 
+/** Grep joins an open batch panel; a standalone grep keeps its header+tree. */
 export function renderGrepCall(
+  args: GrepToolInput,
+  theme: Theme,
+  context: ToolCallContext,
+): Component {
+  if (hasOpenBatch()) {
+    try {
+      const pattern = typeof args?.pattern === "string" ? args.pattern : "";
+      const path = shortPath(args.path || ".", context.cwd);
+      const detail = path === "." ? pattern : `${pattern} · ${path}`;
+      const info = registerBatchCall("grep", oneLine(detail), context);
+      if (!info.isLeader) return EMPTY_BATCH_COMPONENT;
+      return renderBatchAwareCall(theme, info.batch, context);
+    } catch {
+      return EMPTY_BATCH_COMPONENT;
+    }
+  }
+  return renderGrepBoxCall(args, theme, context);
+}
+
+function renderGrepBoxCall(
   args: GrepToolInput,
   theme: Theme,
   context: ToolCallContext,
@@ -148,7 +177,16 @@ export function renderGrepCall(
   };
 }
 
+/** Results route to the batch registry when the call joined a panel;
+ *  expanded view keeps the full tree (detail lives in the result). */
 export const renderGrepResult: RenderResult = (result, options, theme, context) => {
+  if (isBatchMember(context?.toolCallId) && (!options.expanded || hasOpenBatch())) {
+    return batchAwareResult("grep")(result, options, theme, context);
+  }
+  return renderGrepBoxResult(result, options, theme, context);
+};
+
+const renderGrepBoxResult: RenderResult = (result, options, theme, context) => {
   const text = textContent(result).trimEnd();
   if (options.isPartial && text.length === 0) return EMPTY;
   return {

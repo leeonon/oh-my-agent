@@ -11,6 +11,7 @@ import {
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { getConfig } from "./config.ts";
+import { isBatchLeader, toggleLeaderExpanded } from "./batch.ts";
 import { formatMcpToolName, isMcpToolName } from "./mcp-name.ts";
 import { fitLine } from "./fit-line.ts";
 
@@ -201,9 +202,11 @@ function installHistoryPatches(): void {
         // Minimal density replaces every tool/MCP card with a clean
         // single-line summary (no box chrome): `➔ Bash ✓ 3.44s · npm test`.
         // Assistant text always renders in full. Native ctrl+o expand
-        // bypasses the compaction.
+        // bypasses the compaction. Batch panels stay intact — they are
+        // already compact summaries and take click-to-expand instead.
         if (density === "minimal" && isTool) {
-          if ((this as { expanded?: boolean })["expanded"] === true) {
+          const self = this as { expanded?: boolean; toolCallId?: string };
+          if (self.expanded === true || isBatchLeader(self.toolCallId)) {
             return (originalRender as (...a: unknown[]) => unknown).apply(this, args);
           }
           const width = (args[0] as number) ?? 120;
@@ -213,6 +216,37 @@ function installHistoryPatches(): void {
       };
       (wrappedRender as { [MARK]?: boolean })[MARK] = true;
       proto.render = wrappedRender;
+    }
+
+    // Click-to-expand: the wrapper render above replaces the whole subtree
+    // (native MouseRegion rows disappear), so expansion must be handled at
+    // the top-level handleMouse instead.
+    if (cls === ToolExecutionComponent) {
+      const originalMouse = proto.handleMouse;
+      if (typeof originalMouse === "function") {
+        const wrappedMouse = function (
+          this: { toolCallId?: string; expanded?: boolean; setExpanded?: (v: boolean) => void },
+          event: { type?: string; button?: string },
+        ) {
+          const isClick = event?.type === "click" && (event.button === undefined || event.button === "left");
+          if (isClick) {
+            // Batch panel header: toggle per-leader expansion.
+            if (isBatchLeader(this.toolCallId)) {
+              toggleLeaderExpanded(this.toolCallId as string);
+              return { handled: true };
+            }
+            // Minimal single-line card: first click expands to the full
+            // native box; collapsing stays native (MouseRegion comes back).
+            if (getConfig().density === "minimal" && this.expanded !== true) {
+              this.setExpanded?.(true);
+              return { handled: true };
+            }
+          }
+          return (originalMouse as (...a: unknown[]) => unknown).apply(this, [event]);
+        };
+        (wrappedMouse as { [MARK]?: boolean })[MARK] = true;
+        proto.handleMouse = wrappedMouse;
+      }
     }
   }
 }

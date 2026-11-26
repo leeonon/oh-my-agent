@@ -19,9 +19,15 @@ import { renderOutputTree, TREE_EXPANDED_LIMIT, TREE_INDENT } from "./output-tre
 type ToolCallContext = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
 type ThemeColor = Parameters<Theme["fg"]>[0];
 
-export type BatchToolName = "read" | "ls" | "find";
+export type BatchToolName = "read" | "ls" | "find" | "bash" | "grep";
 
-const LABELS: Record<BatchToolName, string> = { read: "Read", ls: "List", find: "Find" };
+const LABELS: Record<BatchToolName, string> = {
+  read: "Read",
+  ls: "List",
+  find: "Find",
+  bash: "Bash",
+  grep: "Grep",
+};
 const BATCH_TREE_INDENT = TREE_INDENT;
 const BATCH_TREE_HEAD_LIMIT = 6;
 const BATCH_TREE_EXPANDED_LIMIT = 50;
@@ -30,6 +36,7 @@ const MEMBER_FILE_EXPANDED_LIMIT = TREE_EXPANDED_LIMIT;
 const ERROR_PREVIEW_LINES = 3;
 
 interface BatchMember {
+  readonly toolName: BatchToolName;
   readonly toolCallId: string;
   detail: string;
   /** Search pattern, kept for the lone-find header. */
@@ -57,7 +64,7 @@ interface BatchState {
   version: number;
 }
 
-const activeBatches = new Map<BatchToolName, BatchState>();
+const activeBatches = new Map<string, BatchState>();
 const memberByCallId = new Map<string, { batch: BatchState; member: BatchMember }>();
 
 /** Renders zero lines: batch members hide inside the leader's panel. */
@@ -72,8 +79,28 @@ export const EMPTY_BATCH_RESULT: Component = Object.freeze({
   invalidate() {},
 });
 
+/** Tools allowed into a (mixed) batch panel. write/edit stay standalone:
+ *  mutations deserve their own diff box. */
+const BATCHABLE = new Set(["read", "ls", "find", "grep", "bash"]);
+
 export function isBatchableTool(name: string): boolean {
-  return name === "read" || name === "ls" || name === "find";
+  return BATCHABLE.has(name);
+}
+
+/** An open batch panel exists (a batchable tool call is in flight). */
+export function hasOpenBatch(): boolean {
+  const batch = activeBatches.get("mixed");
+  return batch !== undefined && !batch.closed && batch.members.length > 0;
+}
+
+/** True when this toolCallId already belongs to a batch panel. */
+export function isBatchMember(toolCallId: string | undefined): boolean {
+  return toolCallId !== undefined && memberByCallId.has(toolCallId);
+}
+
+/** Display title for a batch member row / header list. */
+function batchToolTitle(name: string): string {
+  return LABELS[name as BatchToolName] ?? name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 /** Close every open batch. Existing members keep rendering via the registry. */
@@ -99,13 +126,16 @@ export function registerBatchCall(
   opts?: { pattern?: string },
 ): BatchCallInfo {
   const existing = memberByCallId.get(context.toolCallId);
-  if (existing && existing.batch.toolName === toolName) {
+  if (existing) {
     existing.member.detail = detail;
     if (opts?.pattern !== undefined) existing.member.pattern = opts.pattern;
     existing.batch.version += 1;
     return { isLeader: existing.batch.leaderId === context.toolCallId, batch: existing.batch };
   }
-  let batch = activeBatches.get(toolName);
+  // One mixed batch at a time: consecutive batchable calls of ANY tool share
+  // a panel (pi-cc-extensions "Multiple Tools" style). BatchState.toolName
+  // records the leader's tool for lone-member rendering only.
+  let batch = activeBatches.get("mixed");
   if (!batch || batch.closed) {
     batch = {
       toolName,
@@ -115,9 +145,10 @@ export function registerBatchCall(
       closed: false,
       version: 0,
     };
-    activeBatches.set(toolName, batch);
+    activeBatches.set("mixed", batch);
   }
   const member: BatchMember = {
+    toolName,
     toolCallId: context.toolCallId,
     detail,
     status: context.executionStarted ? "running" : "pending",
@@ -146,7 +177,7 @@ export function registerBatchResult(
   context: ToolCallContext,
 ): void {
   const entry = memberByCallId.get(context.toolCallId);
-  if (!entry || entry.batch.toolName !== toolName) return;
+  if (!entry) return;
   const { batch, member } = entry;
   member.status = data.isPartial ? "running" : "done";
   member.isError = !data.isPartial && data.isError;
@@ -180,6 +211,25 @@ interface BatchStatus {
   readonly failed: number;
   readonly allDone: boolean;
   readonly elapsedMs: number | undefined;
+}
+
+/** Per-leader expand state (click-to-expand, independent of global ctrl+o). */
+const expandedLeaders = new Set<string>();
+
+/** True when toolCallId is the leader of a multi-member batch panel. */
+export function isBatchLeader(toolCallId: string | undefined): boolean {
+  if (!toolCallId) return false;
+  const entry = memberByCallId.get(toolCallId);
+  return entry !== undefined && entry.batch.leaderId === toolCallId && entry.batch.members.length > 0;
+}
+
+/** Toggle click-expand for a leader; returns the new state and kicks the leader. */
+export function toggleLeaderExpanded(toolCallId: string): boolean {
+  const added = !expandedLeaders.has(toolCallId);
+  if (added) expandedLeaders.add(toolCallId);
+  else expandedLeaders.delete(toolCallId);
+  memberByCallId.get(toolCallId)?.batch.invalidateLeader?.();
+  return added;
 }
 
 function batchStatus(batch: BatchState): BatchStatus {
@@ -255,7 +305,6 @@ function renderMemberRows(
   width: number,
   expanded: boolean,
 ): string[] {
-  const showGlyphs = !status.allDone || status.failed > 0;
   const limit = expanded ? BATCH_TREE_EXPANDED_LIMIT : BATCH_TREE_HEAD_LIMIT;
   const visible = batch.members.slice(0, limit);
   const more = batch.members.length - visible.length;
@@ -265,16 +314,14 @@ function renderMemberRows(
     const member = visible[i];
     if (!member) continue;
     const branch = i < lastIdx || more > 0 ? "├─" : "└─";
-    const glyph = showGlyphs ? ` ${memberGlyph(theme, member)}` : "";
-    const line = `${BATCH_TREE_INDENT}${theme.fg("dim", branch)}${glyph} ${theme.fg(
-      memberPathColor(member),
-      member.detail,
-    )}`;
+    const glyph = memberGlyph(theme, member);
+    const line = `${BATCH_TREE_INDENT}${theme.fg("dim", branch)} ${glyph} ${theme.fg(
+      "muted",
+      batchToolTitle(member.toolName),
+    )} ${theme.fg(memberPathColor(member), member.detail)}`;
     rows.push(truncateToWidth(line, width, "…"));
     if (member.isError) rows.push(...renderErrorLines(theme, member, width));
-    if (batch.toolName !== "read") {
-      rows.push(...renderMemberFiles(theme, member, width, expanded, `${BATCH_TREE_INDENT}  `));
-    }
+    rows.push(...renderMemberFiles(theme, member, width, expanded, `${BATCH_TREE_INDENT}  `));
   }
   if (more > 0) {
     const moreLine = `${BATCH_TREE_INDENT}${theme.fg("dim", "└─")} ${theme.fg("dim", `… ${more} more`)}`;
@@ -284,19 +331,25 @@ function renderMemberRows(
 }
 
 function renderBatchHeader(theme: Theme, batch: BatchState, status: BatchStatus, expanded: boolean): string {
-  const label = `${LABELS[batch.toolName]} (${status.total})`;
-  if (status.failed > 0) {
-    const noun = pluralForm("failure", status.failed);
-    return `${theme.fg("error", "✘")} ${theme.fg("muted", theme.bold(label))}${theme.fg("error", ` · ${status.failed} ${noun}`)}`;
-  }
-  if (status.allDone) {
-    const glyph = expanded ? "▾" : "▸";
-    return `${theme.fg("muted", glyph)} ${theme.fg("muted", theme.bold(label))}${elapsedSuffix(theme, status)}`;
-  }
-  if (status.done > 0) {
-    return `${theme.fg("muted", "◌")} ${theme.fg("muted", theme.bold(label))}${theme.fg("dim", ` · ${status.done}/${status.total}`)}`;
-  }
-  return theme.fg("muted", theme.bold(label));
+  const running = status.total - status.done;
+  const ok = status.done - status.failed;
+  // Dot colour mirrors the worst live state: running → warning, failures → error, all settled → success.
+  const dot = running > 0 ? "warning" : status.failed > 0 ? "error" : "success";
+  const sep = theme.fg("dim", " · ");
+  const segs: string[] = [];
+  if (running > 0) segs.push(theme.fg("warning", `${running} running`));
+  if (ok > 0) segs.push(theme.fg("success", `${ok} done`));
+  if (status.failed > 0) segs.push(theme.fg("error", `${status.failed} failed`));
+  // Module list in first-appearance order: `bash, read×3`
+  const counts = new Map<string, number>();
+  for (const m of batch.members) counts.set(m.toolName, (counts.get(m.toolName) ?? 0) + 1);
+  const tools = [...counts]
+    .map(([name, n]) => theme.fg("dim", n > 1 ? `${batchToolTitle(name)}×${n}` : batchToolTitle(name)))
+    .join(theme.fg("dim", ", "));
+  const elapsed = status.allDone ? elapsedSuffix(theme, status) : "";
+  // Dot sits flush against the status segments (pi-cc style): `● 1 running · 2 done`.
+  const tail = [segs.join(sep), tools, elapsed].filter(Boolean).join(sep);
+  return `${theme.fg(dot, expanded ? "▾" : "●")}${tail ? ` ${tail}` : ""}`;
 }
 
 /** A lone read collapses to a single inline line: `➔ Read <path>`. */
@@ -308,13 +361,11 @@ function readCountSuffix(theme: Theme, member: BatchMember): string {
 
 function renderLoneRead(
   theme: Theme,
-  batch: BatchState,
+  member: BatchMember,
   status: BatchStatus,
   width: number,
   expanded: boolean,
 ): string[] {
-  const member = batch.members[0];
-  if (!member) return [];
   if (member.isError) {
     const head = truncateToWidth(
       `${theme.fg("error", "✘")} ${theme.fg("muted", theme.bold("Read"))} ${theme.fg("error", member.detail)}`,
@@ -347,17 +398,15 @@ function renderLoneRead(
 /** A lone ls/find renders a flat output tree under a summary header. */
 function renderLoneOutputPanel(
   theme: Theme,
-  batch: BatchState,
+  member: BatchMember,
   status: BatchStatus,
   width: number,
   expanded: boolean,
 ): string[] {
-  const member = batch.members[0];
-  if (!member) return [];
-  const label = LABELS[batch.toolName];
-  const unit = batch.toolName === "ls" ? "entry" : "file";
+  const label = LABELS[member.toolName as BatchToolName] ?? member.toolName;
+  const unit = member.toolName === "ls" ? "entry" : "file";
   let head = `${theme.fg("muted", theme.bold(`${label}:`))} `;
-  if (batch.toolName === "find" && member.pattern !== undefined) {
+  if (member.toolName === "find" && member.pattern !== undefined) {
     head += `${theme.fg("text", member.pattern)} ${theme.fg("dim", `in ${member.detail}`)}`;
   } else {
     head += theme.fg("text", member.detail);
@@ -385,18 +434,51 @@ function renderBatchPanelLines(
   expanded: boolean,
 ): string[] {
   const status = batchStatus(batch);
-  if (batch.members.length === 1) {
-    if (batch.toolName === "read") {
-      return renderLoneRead(theme, batch, status, width, expanded).map((line) =>
+  const lone = batch.members[0];
+  if (batch.members.length === 1 && lone) {
+    if (lone.toolName === "read") {
+      return renderLoneRead(theme, lone, status, width, expanded).map((line) =>
         truncateToWidth(` ${line}`, width, "…"),
       );
     }
-    return renderLoneOutputPanel(theme, batch, status, width, expanded);
+    return renderLoneOutputPanel(theme, lone, status, width, expanded);
   }
   const header = renderBatchHeader(theme, batch, status, expanded);
   const lines = [truncateToWidth(header, width, "…"), ...renderMemberRows(theme, batch, status, width, expanded)];
-  if (batch.toolName !== "read") return lines;
+  if (lone?.toolName !== "read") return lines;
   return lines.map((line) => truncateToWidth(` ${line}`, width, "…"));
+}
+
+/**
+ * Expanded detail for a batch MEMBER (read/ls/find): renders that member's
+ * lone-style view. Shown when the user expands the member's own card
+ * (click on the minimal line or global ctrl+o) — the leader panel keeps the
+ * compact tree, this gives the per-member detail.
+ */
+export function renderMemberExpanded(
+  theme: Theme,
+  toolCallId: string,
+  context: ToolCallContext,
+): Component {
+  const entry = memberByCallId.get(toolCallId);
+  if (!entry) return EMPTY_BATCH_COMPONENT;
+  const { batch, member } = entry;
+  const paint = stateMemo(batch as unknown as object, `member-expanded:${toolCallId}`, (width: number): string[] => {
+    try {
+      const status = batchStatus(batch);
+      const lines =
+        member.toolName === "read"
+          ? renderLoneRead(theme, member, status, Math.max(1, width), true)
+          : renderLoneOutputPanel(theme, member, status, Math.max(1, width), true);
+      return fitLines(lines.map((line) => truncateToWidth(` ${line}`, Math.max(1, width), "…")), width);
+    } catch {
+      return [];
+    }
+  }, () => `${context.expanded ? 1 : 0}|${batch.version}|${member.detail.length}`);
+  return {
+    invalidate() {},
+    render: paint,
+  };
 }
 
 /**
@@ -415,7 +497,12 @@ export function renderBatchAwareCall(
     (width: number): string[] => {
       try {
         const lines = fitLines(
-          renderBatchPanelLines(theme, batch, Math.max(1, width), Boolean(context.expanded)),
+          renderBatchPanelLines(
+            theme,
+            batch,
+            Math.max(1, width),
+            Boolean(context.expanded) || expandedLeaders.has(batch.leaderId),
+          ),
           width,
         );
         batch.lastLines = lines;
@@ -424,7 +511,7 @@ export function renderBatchAwareCall(
         return batch.lastLines ?? [];
       }
     },
-    () => `${context.expanded ? 1 : 0}|${batch.version}`,
+    () => `${context.expanded ? 1 : 0}|${expandedLeaders.has(batch.leaderId) ? 1 : 0}|${batch.version}`,
   );
   return {
     invalidate() {},

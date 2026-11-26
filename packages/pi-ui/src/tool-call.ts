@@ -12,7 +12,18 @@ import {
   EMPTY_BATCH_COMPONENT,
   registerBatchCall,
   renderBatchAwareCall,
+  renderMemberExpanded,
 } from "./batch.ts";
+
+/** Batch members render their own detail when expanded (click / ctrl+o). */
+function memberDetailWhenExpanded(
+  info: { isLeader: boolean; batch: unknown },
+  theme: Theme,
+  context: ToolCallContext,
+): Component | undefined {
+  if (info.isLeader || context.expanded !== true) return undefined;
+  return renderMemberExpanded(theme, context.toolCallId, context);
+}
 
 type ToolCallContext = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
 type CallStatus = "pending" | "success" | "error";
@@ -89,6 +100,8 @@ export function renderReadCall(
     const path = typeof args?.path === "string" ? args.path : "";
     const cwd = typeof context?.cwd === "string" ? context.cwd : "";
     const info = registerBatchCall("read", shortPath(path, cwd), context);
+    const detail = memberDetailWhenExpanded(info, theme, context);
+    if (detail) return detail;
     if (!info.isLeader) return EMPTY_BATCH_COMPONENT;
     return renderBatchAwareCall(theme, info.batch, context);
   } catch {
@@ -103,6 +116,8 @@ export function renderFindCall(
 ): Component {
   const path = shortPath(args.path || ".", context.cwd);
   const info = registerBatchCall("find", path, context, { pattern: args.pattern });
+  const detail = memberDetailWhenExpanded(info, theme, context);
+  if (detail) return detail;
   if (!info.isLeader) return EMPTY_BATCH_COMPONENT;
   return renderBatchAwareCall(theme, info.batch, context);
 }
@@ -114,6 +129,8 @@ export function renderLsCall(
 ): Component {
   const path = shortPath(args.path || ".", context.cwd);
   const info = registerBatchCall("ls", path, context);
+  const detail = memberDetailWhenExpanded(info, theme, context);
+  if (detail) return detail;
   if (!info.isLeader) return EMPTY_BATCH_COMPONENT;
   return renderBatchAwareCall(theme, info.batch, context);
 }

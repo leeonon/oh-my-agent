@@ -1,12 +1,12 @@
 import type { Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { renderBashBoxCall, renderBashBoxResult } from "../src/bash-box.ts";
-import { resetBatchRegistry } from "../src/batch.ts";
+import { renderBashBoxCall, renderBashBoxResult, renderBashCall, renderBashResult } from "../src/bash-box.ts";
+import { closeActiveBatches, isBatchLeader, resetBatchRegistry, toggleLeaderExpanded } from "../src/batch.ts";
 import {
   renderFindCall,
-  renderGrepCall,
   renderLsCall,
   renderReadCall,
 } from "../src/tool-call.ts";
+import { renderGrepCall } from "../src/grep-view.ts";
 import { batchAwareResult } from "../src/tool-result.ts";
 
 type ToolCallContext = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
@@ -180,3 +180,60 @@ process.stdout.write("\n── grep ──\n");
 const ctx = context("b1", "success");
 const grepLine = renderGrepCall({ pattern: "renderCall", path: "packages/pi-ui", glob: "*.ts" }, theme, ctx);
 process.stdout.write(`${grepLine.render(80)[0] ?? ""}\n`);
+
+// 8. mixed batch (pi-cc "Multiple Tools" style): read + bash(fail) + grep + ls(running)
+resetBatchRegistry();
+const m1 = context("m1", "success");
+const m2 = context("m2", "error");
+const m3 = context("m3", "success");
+const m4 = context("m4", "pending");
+renderReadCall({ path: "packages/pi-ui/src/batch.ts" }, theme, m1);
+renderBashCall({ command: "npm test -- --coverage" }, boxTheme, m2);
+renderGrepCall({ pattern: "closeActiveBatches", path: "src" }, theme, m3);
+renderLsCall({ path: "packages" }, theme, m4);
+batchAwareResult("read")(result("(40 lines of batch.ts)"), DONE, theme, m1);
+batchAwareResult("bash")(result("npm error Test failed. See /tmp log"), DONE, boxTheme, m2);
+batchAwareResult("grep")(result("batch.ts:90 closeActiveBatches"), DONE, theme, m3);
+show("mixed batch · collapsed (● 1 running · 2 done · 1 failed)", renderReadCall({ path: "packages/pi-ui/src/batch.ts" }, theme, m1));
+
+// 9. click-to-expand the same panel (per-leader toggle)
+const expandedNow = toggleLeaderExpanded("m1");
+process.stdout.write(`\n── mixed batch · after click (toggle=${expandedNow}) ──\n`);
+for (const line of renderReadCall({ path: "packages/pi-ui/src/batch.ts" }, theme, { ...m1, expanded: false }).render(80)) {
+  process.stdout.write(`${line}\n`);
+}
+const collapsedAgain = toggleLeaderExpanded("m1");
+process.stdout.write(`\n── mixed batch · after second click (toggle=${collapsedAgain}) ──\n`);
+for (const line of renderReadCall({ path: "packages/pi-ui/src/batch.ts" }, theme, m1).render(80)) {
+  process.stdout.write(`${line}\n`);
+}
+process.stdout.write(`\n── mixed batch · standalone bash (keeps box): leader=${isBatchLeader("solo")} ──\n`);
+resetBatchRegistry();
+const soloCtx = context("solo", "pending");
+const soloCall = renderBashCall({ command: "echo standalone" }, boxTheme, soloCtx);
+for (const line of soloCall.render(80)) {
+  process.stdout.write(`${line}\n`);
+}
+
+// 10. regression: member expanded AFTER batch closed → full closed box, member detail
+resetBatchRegistry();
+const x1 = context("x1", "success");
+const x2 = context("x2", "error");
+renderReadCall({ path: "packages/pi-ui/src/bash-box.ts" }, theme, x1);
+renderBashCall({ command: "ls /tmp/definitely-not-exist-xyz" }, boxTheme, x2);
+batchAwareResult("bash")(result("ls: /tmp/definitely-not-exist-xyz: No such file or directory\n\nCommand exited with code 1"), DONE, boxTheme, x2);
+closeActiveBatches(); // assistant boundary
+const x2Expanded = { ...x2, expanded: true };
+const call = renderBashCall({ command: "ls /tmp/definitely-not-exist-xyz" }, boxTheme, x2Expanded);
+const res = renderBashResult(result("ls: /tmp/definitely-not-exist-xyz: No such file or directory\n\nCommand exited with code 1"), { expanded: true, isPartial: false }, boxTheme, x2Expanded);
+showBox("member bash expanded after batch closed (must be CLOSED box)", [...call.render(60), ...res.render(60)]);
+const x1Expanded = { ...x1, expanded: true };
+showBox("leader read expanded after batch closed (panel expanded)", renderReadCall({ path: "packages/pi-ui/src/bash-box.ts" }, theme, x1Expanded).render(60));
+const x3 = context("x3", "success");
+renderReadCall({ path: "packages/pi-ui/src/tool-call.ts" }, theme, x3); // batch A closed → x3 creates a FRESH batch (lone read leader)
+batchAwareResult("read")(result("line one\nline two\nline three"), DONE, theme, x3);
+showBox("lone read expanded (renderBatchAwareCall lone branch)", renderReadCall({ path: "packages/pi-ui/src/tool-call.ts" }, theme, { ...x3, expanded: true }).render(60));
+const memberCollapsed = renderReadCall({ path: "packages/pi-ui/src/tool-call.ts" }, theme, x3);
+const collapsedLines = memberCollapsed.render(60);
+process.stdout.write(`\n── lone read collapsed → lines=${collapsedLines.length} (1 expected: renderLoneRead head; history wrapper replaces it with minimalToolLine in real UI)\n`);
+for (const l of collapsedLines) process.stdout.write(`   RAW ${JSON.stringify(l)}\n`);
