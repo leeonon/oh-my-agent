@@ -9,13 +9,19 @@
       },
       "models": [
         {
-          "contextWindow": 1048576,
+          "contextWindow": 1000000,
+          "cost": {
+            "cacheRead": 0.03436,
+            "cacheWrite": 0,
+            "input": 0.11952,
+            "output": 0.41831
+          },
           "id": "group/smart-split",
           "input": [
             "text",
             "image"
           ],
-          "maxTokens": 393216,
+          "maxTokens": 131072,
           "name": "难题给强模型，简单的给便宜模型 · routing group",
           "reasoning": true,
           "thinkingLevelMap": {
@@ -30,12 +36,18 @@
         },
         {
           "contextWindow": 1048576,
+          "cost": {
+            "cacheRead": 0.3,
+            "cacheWrite": 3,
+            "input": 3,
+            "output": 15
+          },
           "id": "group/glm-k3-ds",
           "input": [
             "text",
             "image"
           ],
-          "maxTokens": 393216,
+          "maxTokens": 1048576,
           "name": "GLM-K3-DS · routing group",
           "reasoning": true,
           "thinkingLevelMap": {
@@ -50,12 +62,18 @@
         },
         {
           "contextWindow": 1048576,
+          "cost": {
+            "cacheRead": 0.3,
+            "cacheWrite": 3,
+            "input": 3,
+            "output": 15
+          },
           "id": "group/k3-grok",
           "input": [
             "text",
             "image"
           ],
-          "maxTokens": 131072,
+          "maxTokens": 1048576,
           "name": "K3-Grok · routing group",
           "reasoning": true,
           "thinkingLevelMap": {
@@ -70,12 +88,18 @@
         },
         {
           "contextWindow": 1048576,
+          "cost": {
+            "cacheRead": 0.03436,
+            "cacheWrite": 0,
+            "input": 0.11952,
+            "output": 0.41831
+          },
           "id": "group/group",
           "input": [
             "text",
             "image"
           ],
-          "maxTokens": 393216,
+          "maxTokens": 1048576,
           "name": "轮次切换 · routing group",
           "reasoning": true,
           "thinkingLevelMap": {
@@ -90,6 +114,12 @@
         },
         {
           "contextWindow": 1048576,
+          "cost": {
+            "cacheRead": 0.003,
+            "cacheWrite": 0,
+            "input": 0.15,
+            "output": 0.6
+          },
           "id": "group/glm-ds",
           "input": [
             "text",
@@ -97,6 +127,52 @@
           ],
           "maxTokens": 393216,
           "name": "glm-ds · routing group",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "high": "high",
+            "low": "low",
+            "max": "max",
+            "medium": null,
+            "minimal": null,
+            "off": null,
+            "xhigh": null
+          }
+        },
+        {
+          "contextWindow": 1000000,
+          "cost": {
+            "cacheRead": 0.29879,
+            "cacheWrite": 0,
+            "input": 1.19516,
+            "output": 4.18306
+          },
+          "id": "zhipu/glm-5.3",
+          "input": [
+            "text",
+            "image"
+          ],
+          "maxTokens": 131072,
+          "name": "GLM-5.3 · Zhipu GLM",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "high": "high",
+            "low": "low",
+            "max": "max",
+            "medium": null,
+            "minimal": null,
+            "off": null,
+            "xhigh": null
+          }
+        },
+        {
+          "contextWindow": 1000000,
+          "id": "zhipu/glm-5.4",
+          "input": [
+            "text",
+            "image"
+          ],
+          "maxTokens": 131072,
+          "name": "GLM-5.4 · Zhipu GLM",
           "reasoning": true,
           "thinkingLevelMap": {
             "high": "high",
@@ -189,6 +265,32 @@
         {
           "contextWindow": 1048576,
           "cost": {
+            "cacheRead": 0.2,
+            "cacheWrite": 2,
+            "input": 2,
+            "output": 10
+          },
+          "id": "kimi-code-cn/k3.1-pro",
+          "input": [
+            "text",
+            "image"
+          ],
+          "maxTokens": 1048576,
+          "name": "K3.1 Pro · Kimi Code (China)",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "high": "high",
+            "low": "low",
+            "max": "max",
+            "medium": null,
+            "minimal": null,
+            "off": null,
+            "xhigh": null
+          }
+        },
+        {
+          "contextWindow": 1048576,
+          "cost": {
             "cacheRead": 0.3,
             "cacheWrite": 3,
             "input": 3,
@@ -199,7 +301,7 @@
             "text",
             "image"
           ],
-          "maxTokens": 131072,
+          "maxTokens": 1048576,
           "name": "K3 · Kimi Code (China)",
           "reasoning": true,
           "thinkingLevelMap": {
@@ -213,14 +315,20 @@
           }
         },
         {
-          "contextWindow": 1048576,
-          "id": "kimi-code-cn/kimi-for-coding",
+          "contextWindow": 1000000,
+          "cost": {
+            "cacheRead": 0.003,
+            "cacheWrite": 0,
+            "input": 0.15,
+            "output": 0.6
+          },
+          "id": "opencode-go/deepseek-v4.1-flash",
           "input": [
             "text",
             "image"
           ],
-          "maxTokens": 32768,
-          "name": "K2.8 Preview · Kimi Code (China)",
+          "maxTokens": 384000,
+          "name": "DeepSeek V4.1 Flash 1017 · OpenCode Go",
           "reasoning": true,
           "thinkingLevelMap": {
             "high": "high",
@@ -228,141 +336,25 @@
             "max": "max",
             "medium": null,
             "minimal": null,
-            "off": "none",
+            "off": null,
             "xhigh": null
           }
         },
         {
-          "api": "openai-responses",
-          "contextWindow": 272000,
+          "contextWindow": 1000000,
           "cost": {
-            "cacheRead": 0.01,
-            "cacheWrite": 0.125,
-            "input": 0.1,
-            "output": 0.5
-          },
-          "id": "codex/gpt-6-luna",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 128000,
-          "name": "GPT-6-Luna · Codex",
-          "promptCache": {
-            "short": 300
-          },
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": "max",
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "api": "openai-responses",
-          "contextWindow": 272000,
-          "cost": {
-            "cacheRead": 0.2,
-            "cacheWrite": 2.5,
-            "input": 2,
-            "output": 12
-          },
-          "id": "codex/gpt-5.6-terra",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 128000,
-          "name": "GPT-5.6-Terra · Codex",
-          "promptCache": {
-            "short": 300
-          },
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": "max",
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "api": "openai-responses",
-          "contextWindow": 272000,
-          "cost": {
-            "cacheRead": 0.02,
-            "cacheWrite": 0.25,
-            "input": 0.2,
-            "output": 1.2
-          },
-          "id": "codex/gpt-5.6-luna",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 128000,
-          "name": "GPT-5.6-Luna · Codex",
-          "promptCache": {
-            "short": 300
-          },
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": "max",
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "contextWindow": 1048576,
-          "cost": {
-            "cacheRead": 0.075,
+            "cacheRead": 0.26,
             "cacheWrite": 0,
-            "input": 0.75,
-            "output": 3.75
+            "input": 1.4,
+            "output": 4.4
           },
-          "id": "copilot/gemini-3.8-flash",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 65536,
-          "name": "Gemini 3.8 Flash · Copilot",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": null,
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": null
-          }
-        },
-        {
-          "contextWindow": 1048576,
-          "cost": {
-            "cacheRead": 0.3,
-            "cacheWrite": 3,
-            "input": 3,
-            "output": 15
-          },
-          "id": "copilot/kimi-k3",
+          "id": "opencode-go/glm-5.3",
           "input": [
             "text",
             "image"
           ],
           "maxTokens": 131072,
-          "name": "Kimi K3 · Copilot",
+          "name": "GLM-5.3 · OpenCode Go",
           "reasoning": true,
           "thinkingLevelMap": {
             "high": "high",
@@ -375,77 +367,24 @@
           }
         },
         {
-          "contextWindow": 1048576,
+          "api": "openai-responses",
+          "compat": {
+            "supportsStrictMode": true
+          },
+          "contextWindow": 500000,
           "cost": {
             "cacheRead": 0.1,
-            "cacheWrite": 0,
-            "input": 2,
-            "output": 10
-          },
-          "id": "copilot/gemini-4-argon",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 65536,
-          "name": "Gemini 4 Argon · Copilot",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": null,
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": null
-          }
-        },
-        {
-          "api": "openai-responses",
-          "contextWindow": 922000,
-          "cost": {
-            "cacheRead": 0.01,
-            "cacheWrite": 0.125,
-            "input": 0.1,
-            "output": 0.5
-          },
-          "id": "copilot/gpt-6-luna",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 128000,
-          "name": "GPT-6 Luna · Copilot",
-          "promptCache": {
-            "short": 300
-          },
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": "max",
-            "medium": "medium",
-            "minimal": null,
-            "off": "none",
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "api": "openai-responses",
-          "contextWindow": 922000,
-          "cost": {
-            "cacheRead": 0.2,
             "cacheWrite": 2.5,
             "input": 2,
             "output": 10
           },
-          "id": "copilot/gpt-6-sol",
+          "id": "codex/gpt-6.2-sol",
           "input": [
             "text",
             "image"
           ],
           "maxTokens": 128000,
-          "name": "GPT-6 Sol · Copilot",
+          "name": "GPT-6.2-Sol · ChatGPT",
           "promptCache": {
             "short": 300
           },
@@ -456,31 +395,37 @@
             "max": "max",
             "medium": "medium",
             "minimal": null,
-            "off": "none",
+            "off": null,
             "xhigh": "xhigh"
           }
         },
         {
           "api": "openai-responses",
-          "contextWindow": 256000,
-          "cost": {
-            "cacheRead": 0.5,
-            "cacheWrite": 0,
-            "input": 2,
-            "output": 6
+          "compat": {
+            "supportsStrictMode": true
           },
-          "id": "grok/grok-4.7",
+          "contextWindow": 272000,
+          "cost": {
+            "cacheRead": 0.4,
+            "cacheWrite": 10,
+            "input": 8,
+            "output": 40
+          },
+          "id": "codex/gpt-6.2-astra",
           "input": [
             "text",
             "image"
           ],
-          "maxTokens": 256000,
-          "name": "Grok 4.7 · Grok (SuperGrok)",
+          "maxTokens": 128000,
+          "name": "GPT-6.2-Astra · ChatGPT",
+          "promptCache": {
+            "short": 300
+          },
           "reasoning": true,
           "thinkingLevelMap": {
             "high": "high",
             "low": "low",
-            "max": null,
+            "max": "max",
             "medium": "medium",
             "minimal": null,
             "off": null,
@@ -489,6 +434,42 @@
         },
         {
           "api": "openai-responses",
+          "compat": {
+            "supportsStrictMode": true
+          },
+          "contextWindow": 500000,
+          "cost": {
+            "cacheRead": 0.05,
+            "cacheWrite": 1.25,
+            "input": 1,
+            "output": 5
+          },
+          "id": "codex/gpt-6.1-terra",
+          "input": [
+            "text",
+            "image"
+          ],
+          "maxTokens": 128000,
+          "name": "GPT-6.1 Terra · ChatGPT",
+          "promptCache": {
+            "short": 300
+          },
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "high": "high",
+            "low": "low",
+            "max": "max",
+            "medium": "medium",
+            "minimal": null,
+            "off": null,
+            "xhigh": "xhigh"
+          }
+        },
+        {
+          "api": "openai-responses",
+          "compat": {
+            "supportsStrictMode": true
+          },
           "contextWindow": 500000,
           "cost": {
             "cacheRead": 0.5,
@@ -501,7 +482,7 @@
             "text",
             "image"
           ],
-          "name": "Grok 4.7 @ 500k · Grok (SuperGrok)",
+          "name": "Grok 4.7 @ 500k · Grok",
           "reasoning": true,
           "thinkingLevelMap": {
             "high": "high",
@@ -515,58 +496,9 @@
         },
         {
           "api": "openai-responses",
-          "contextWindow": 256000,
-          "cost": {
-            "cacheRead": 1,
-            "cacheWrite": 0,
-            "input": 4,
-            "output": 12
+          "compat": {
+            "supportsStrictMode": true
           },
-          "id": "grok/grok-4.7-build-fast",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "Grok 4.7 Fast · Grok (SuperGrok)",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": null,
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "api": "openai-responses",
-          "contextWindow": 500000,
-          "cost": {
-            "cacheRead": 1,
-            "cacheWrite": 0,
-            "input": 4,
-            "output": 12
-          },
-          "id": "grok/grok-4.7-build-fast@500k",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "Grok 4.7 Fast @ 500k · Grok (SuperGrok)",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": null,
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "api": "openai-responses",
           "contextWindow": 500000,
           "cost": {
             "cacheRead": 0.5,
@@ -579,7 +511,7 @@
             "text",
             "image"
           ],
-          "name": "Grok 4.6 @ 500k · Grok (SuperGrok)",
+          "name": "Grok 4.6 @ 500k · Grok",
           "reasoning": true,
           "thinkingLevelMap": {
             "high": "high",
@@ -588,85 +520,6 @@
             "medium": "medium",
             "minimal": null,
             "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "api": "openai-responses",
-          "contextWindow": 256000,
-          "cost": {
-            "cacheRead": 0.5,
-            "cacheWrite": 0,
-            "input": 2,
-            "output": 6
-          },
-          "id": "grok/grok-4.6",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 256000,
-          "name": "Grok 4.6 · Grok (SuperGrok)",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": null,
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "contextWindow": 1050000,
-          "cost": {
-            "cacheRead": 0.01,
-            "cacheWrite": 0.125,
-            "input": 0.1,
-            "output": 0.5
-          },
-          "id": "commandcode-plan/gpt-6-luna",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 128000,
-          "name": "GPT-6 Luna · Command Code Plan",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": "max",
-            "medium": "medium",
-            "minimal": null,
-            "off": "none",
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "contextWindow": 1050000,
-          "cost": {
-            "cacheRead": 0.02,
-            "cacheWrite": 0.25,
-            "input": 0.2,
-            "output": 1.2
-          },
-          "id": "commandcode-plan/gpt-5.6-luna",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 128000,
-          "name": "GPT-5.6 Luna · Command Code Plan",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": "max",
-            "medium": "medium",
-            "minimal": null,
-            "off": "none",
             "xhigh": "xhigh"
           }
         },
@@ -678,13 +531,13 @@
             "input": 0.15,
             "output": 0.6
           },
-          "id": "commandcode-plan/deepseek/deepseek-v4-flash",
+          "id": "commandcode-plan/deepseek/deepseek-v4.1-flash",
           "input": [
             "text",
             "image"
           ],
           "maxTokens": 200000,
-          "name": "DeepSeek V4 Flash (latest) · Command Code Plan",
+          "name": "DeepSeek V4.1 Flash (latest) · Command Code Plan",
           "reasoning": true,
           "thinkingLevelMap": {
             "high": "high",
@@ -695,417 +548,84 @@
             "off": "none",
             "xhigh": null
           }
-        },
-        {
-          "contextWindow": 1000000,
-          "cost": {
-            "cacheRead": 0.022,
-            "cacheWrite": 0,
-            "input": 0.66,
-            "output": 1.98
-          },
-          "id": "commandcode-plan/deepseek/deepseek-v4-pro",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 200000,
-          "name": "DeepSeek V4 Pro (latest) · Command Code Plan",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": "max",
-            "medium": null,
-            "minimal": null,
-            "off": "none",
-            "xhigh": null
-          }
-        },
-        {
-          "contextWindow": 1000000,
-          "id": "commandcode-plan/deepseek/deepseek-v4-flash-fast",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 200000,
-          "name": "DeepSeek V4 Flash Fast · Command Code Plan",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": "max",
-            "medium": null,
-            "minimal": null,
-            "off": null,
-            "xhigh": null
-          }
-        },
-        {
-          "contextWindow": 200000,
-          "cost": {
-            "cacheRead": 0.06,
-            "cacheWrite": 0.375,
-            "input": 0.3,
-            "output": 1.2
-          },
-          "id": "commandcode-plan/MiniMaxAI/MiniMax-M2.7",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 131072,
-          "name": "MiniMax M2.7 · Command Code Plan",
-          "reasoning": true
-        },
-        {
-          "contextWindow": 1048576,
-          "cost": {
-            "cacheRead": 0.0036,
-            "cacheWrite": 0,
-            "input": 0.435,
-            "output": 0.87
-          },
-          "id": "commandcode-plan/xiaomi/mimo-v2.6-pro",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 131072,
-          "name": "MiMo V2.6 Pro · Command Code Plan",
-          "reasoning": true
         },
         {
           "contextWindow": 1000000,
           "cost": {
             "cacheRead": 0.016,
-            "cacheWrite": 0.2,
-            "input": 0.15,
-            "output": 0.47
-          },
-          "id": "commandcode-plan/Qwen/Qwen3.8-Flash",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 131072,
-          "name": "Qwen 3.8 Flash · Command Code Plan",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": null,
-            "low": "low",
-            "max": null,
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "contextWindow": 1000000,
-          "cost": {
-            "cacheRead": 0.25,
-            "cacheWrite": 2.5,
-            "input": 2,
-            "output": 6
-          },
-          "id": "commandcode-plan/Qwen/Qwen3.8-Max",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 131072,
-          "name": "Qwen 3.8 Max · Command Code Plan",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": null,
-            "low": "low",
-            "max": null,
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "contextWindow": 1000000,
-          "cost": {
-            "cacheRead": 0.075,
             "cacheWrite": 0,
-            "input": 0.75,
-            "output": 3.75
+            "input": 0.16,
+            "output": 0.58
           },
-          "id": "commandcode-plan/google/gemini-3.8-flash",
+          "id": "commandcode-plan/deepseek/deepseek-v4.1-flash-fast",
           "input": [
             "text",
             "image"
           ],
-          "maxTokens": 65536,
-          "name": "Gemini 3.8 Flash · Command Code Plan",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": null,
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": null
-          }
-        },
-        {
-          "contextWindow": 1048576,
-          "id": "commandcode-plan/reflection/beam:free",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 131072,
-          "name": "Beam 1.0 · Command Code Plan",
+          "maxTokens": 32768,
+          "name": "DeepSeek V4.1 Flash Fast (latest) · Command Code Plan",
           "reasoning": true,
           "thinkingLevelMap": {
             "high": "high",
             "low": "low",
             "max": "max",
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "contextWindow": 256000,
-          "cost": {
-            "cacheRead": 0,
-            "cacheWrite": 0,
-            "input": 0,
-            "output": 0
-          },
-          "id": "commandcode-plan/poolside/laguna-s-2.1-free",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 32000,
-          "name": "Laguna S 2.1 · Command Code Plan",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": null,
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": null
-          }
-        },
-        {
-          "contextWindow": 256000,
-          "id": "commandcode-plan/stealth/glyph-cluster:free",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 200000,
-          "name": "Glyph Cluster · Command Code Plan",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": null,
-            "medium": "medium",
-            "minimal": null,
-            "off": null,
-            "xhigh": "xhigh"
-          }
-        },
-        {
-          "id": "qoder/ultimate",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "ultimate · Qoder",
-          "reasoning": false
-        },
-        {
-          "contextWindow": 1000000,
-          "id": "qoder/fast",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 131072,
-          "name": "Fast · Qoder",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "high": "high",
-            "low": "low",
-            "max": null,
-            "medium": "medium",
+            "medium": null,
             "minimal": null,
             "off": "none",
             "xhigh": null
           }
         },
         {
-          "id": "qoder/performance",
+          "contextWindow": 1048576,
+          "cost": {
+            "cacheRead": 0.03436,
+            "cacheWrite": 0,
+            "input": 0.11952,
+            "output": 0.41831
+          },
+          "id": "commandcode-plan/z-ai/glm-5.3-flash",
           "input": [
             "text",
             "image"
           ],
-          "name": "performance · Qoder",
-          "reasoning": false
-        },
-        {
-          "contextWindow": 1000000,
-          "id": "qoder/efficient",
-          "input": [
-            "text",
-            "image"
-          ],
-          "maxTokens": 65536,
-          "name": "Auto Efficient · Qoder",
-          "reasoning": true
-        },
-        {
-          "id": "qoder/smodel",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "smodel · Qoder",
-          "reasoning": false
-        },
-        {
-          "id": "qoder/cmodel",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "cmodel · Qoder",
-          "reasoning": false
-        },
-        {
-          "id": "qoder/qmodel_38max",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "qmodel_38max · Qoder",
-          "reasoning": false
-        },
-        {
-          "contextWindow": 1000000,
-          "id": "qoder/qfmodel",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "Qwen3.8-Flash · Qoder",
+          "maxTokens": 131072,
+          "name": "GLM-5.3 Flash · Command Code Plan",
           "reasoning": true,
           "thinkingLevelMap": {
-            "high": null,
+            "high": "high",
             "low": "low",
-            "max": null,
-            "medium": "medium",
+            "max": "max",
+            "medium": null,
             "minimal": null,
             "off": null,
-            "xhigh": "xhigh"
+            "xhigh": null
           }
         },
         {
-          "id": "qoder/qmodel_latest",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "qmodel_latest · Qoder",
-          "reasoning": false
-        },
-        {
-          "id": "qoder/qmodel",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "qmodel · Qoder",
-          "reasoning": false
-        },
-        {
-          "id": "qoder/kmodel_latest",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "kmodel_latest · Qoder",
-          "reasoning": false
-        },
-        {
-          "id": "qoder/kmodel",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "kmodel · Qoder",
-          "reasoning": false
-        },
-        {
-          "id": "qoder/gmodel",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "gmodel · Qoder",
-          "reasoning": false
-        },
-        {
-          "id": "qoder/gfmodel",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "gfmodel · Qoder",
-          "reasoning": false
-        },
-        {
-          "id": "qoder/dmodel",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "dmodel · Qoder",
-          "reasoning": false
-        },
-        {
-          "id": "qoder/dfmodel",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "dfmodel · Qoder",
-          "reasoning": false
-        },
-        {
-          "id": "qoder/mmodel",
-          "input": [
-            "text",
-            "image"
-          ],
-          "name": "mmodel · Qoder",
-          "reasoning": false
-        },
-        {
           "contextWindow": 1000000,
-          "id": "qoder-cn/efficient",
+          "cost": {
+            "cacheRead": 0.29879,
+            "cacheWrite": 0,
+            "input": 1.19516,
+            "output": 4.18306
+          },
+          "id": "commandcode-plan/zai-org/GLM-5.3",
           "input": [
             "text",
             "image"
           ],
-          "maxTokens": 65536,
-          "name": "Auto Efficient · Qoder CN",
-          "reasoning": true
+          "maxTokens": 131072,
+          "name": "GLM-5.3 · Command Code Plan",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "high": "high",
+            "low": "low",
+            "max": "max",
+            "medium": null,
+            "minimal": null,
+            "off": null,
+            "xhigh": null
+          }
         }
       ],
       "name": "magpie"

@@ -1,38 +1,35 @@
 {
-  "defaultModel": "group/smart-split",
+  "defaultModel": "zhipu/glm-5.4",
   "defaultProvider": "magpie",
+  "defaultThinkingLevel": "high",
   "defaultTools": [
     "+grep",
     "+find",
     "+ls",
-    "+powershell",
     "+codemode",
     "+tool_search"
   ],
-  "defaultThinkingLevel": "high",
   "deviceId": "9e87a800-32d3-4ab9-9e27-dcdb5dc813ae",
   "editorPaddingX": 0,
-  "extensions": ["-builtin:mcp", "-./extensions/danger_guard/index.ts"],
+  "extensions": [
+    "-builtin:mcp",
+    "-./extensions/danger_guard/index.ts"
+  ],
   "hideThinkingBlock": true,
   "images": {
     "blockImages": false
   },
-  "lastChangelogVersion": "1.4.0",
+  "lastChangelogVersion": "1.7.0",
   "packages": [
     "npm:pi-provider-kimi-code",
-    "npm:pi-btw",
     "npm:@juicesharp/rpiv-ask-user-question",
     "npm:pi-mcp-adapter",
     "npm:@tintinweb/pi-subagents",
     "npm:@juicesharp/rpiv-web-tools",
     "npm:@juicesharp/rpiv-args",
-    "npm:@plannotator/pi-extension",
-    "npm:@ayulab/pi-undoredo",
     "npm:context-mode",
     "npm:pi-simplify",
-    "npm:pi-markdown-preview",
     "npm:@ff-labs/pi-fff",
-    "git:github.com/earendil-works/pi-review-loop",
     "npm:pi-intercom",
     "npm:pi-context-usage",
     "npm:@pi-lab/input-history",
@@ -48,19 +45,32 @@
     },
     "npm:pi-commandcode-provider",
     "npm:pi-goal-x",
-    "npm:pi-vim-editor",
-    "/Users/ly/.vibe-island/pi-extension"
+    "npm:billion-context"
   ],
   "powerline": {
     "fixedEditor": false,
     "preset": "default"
   },
-  "prompts": ["./prompts"],
+  "prompts": [
+    "./prompts"
+  ],
   "quietStartup": "header",
   "showHardwareCursor": true,
-  "skills": ["./skills", "~/.agents/skills/"],
-  "themes": ["./themes"],
+  "skills": [
+    "./skills",
+    "~/.agents/skills/"
+  ],
+  "themes": [
+    "./themes"
+  ],
   "ui": {
     "tuiMode": "fullscreen"
+  },
+  "extensionChangelogVersions": {
+    "{\"source\":\"npm:pi-mcp-adapter\",\"scope\":\"user\"}": "7.0.1",
+    "{\"source\":\"npm:@tintinweb/pi-subagents\",\"scope\":\"user\"}": "0.26.3",
+    "{\"source\":\"npm:pi-skillful\",\"scope\":\"user\"}": "0.5.3",
+    "{\"source\":\"npm:pi-commandcode-provider\",\"scope\":\"user\"}": "0.8.7",
+    "{\"source\":\"npm:pi-provider-kimi-code\",\"scope\":\"user\"}": "0.6.14"
   }
 }

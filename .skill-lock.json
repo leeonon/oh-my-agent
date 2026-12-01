@@ -604,6 +604,26 @@
       "pluginName": "taste-skill",
       "installedAt": "2026-10-23T06:22:04.828Z",
       "updatedAt": "2026-10-23T06:22:04.828Z"
+    },
+    "agent-desktop": {
+      "source": "vercel-labs/agent-desktop",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-desktop.git",
+      "commit": "e8934a5e95e1d212c74ead95cd3e4701c04eca31",
+      "skillPath": "skills/agent-desktop/SKILL.md",
+      "skillFolderHash": "2b8dc2b7d5927a1e21713db09683e1ca3e87f2bc",
+      "installedAt": "2026-11-02T07:01:28.968Z",
+      "updatedAt": "2026-11-19T02:38:34.482Z"
+    },
+    "oil-diff": {
+      "source": "oil-oil/oil-diff",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/oil-oil/oil-diff.git",
+      "commit": "0bf40eba13d7733733d70dfa801e636a818056bd",
+      "skillPath": "SKILL.md",
+      "skillFolderHash": "0bf40eba13d7733733d70dfa801e636a818056bd",
+      "installedAt": "2026-11-25T08:56:21.454Z",
+      "updatedAt": "2026-11-25T08:56:21.454Z"
     }
   },
   "dismissed": {

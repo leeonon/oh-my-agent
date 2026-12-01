@@ -2,19 +2,13 @@
   "mcpServers": {
     "svelte": {
       "command": "npx",
-      "args": ["-y", "@sveltejs/mcp"]
+      "args": [
+        "-y",
+        "@sveltejs/mcp"
+      ]
     },
-    "codegraph": {
-      "type": "stdio",
-      "command": "codegraph",
-      "directTools": false,
-      "args": ["serve", "--mcp"]
-    },
-    "paper": {
-      "type": "remote",
-      "url": "http://127.0.0.1:29979/mcp",
-      "enabled": true
+    "superlogical": {
+      "url": "https://www.superlogical.com/rex/community-mcp"
     }
-  },
-  "imports": ["claude-code", "claude-desktop"]
+  }
 }
