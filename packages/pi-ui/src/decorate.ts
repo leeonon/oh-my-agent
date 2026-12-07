@@ -1,5 +1,5 @@
-import type { ExtensionAPI, Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
-import type { Component } from "@earendil-works/pi-tui";
+import type { ExtensionAPI, ToolRenderers } from "@earendil-works/pi-coding-agent";
+import { getConfig } from "./config.ts";
 import { renderFallbackBoxCall, renderFallbackBoxResult } from "./fallback-box.ts";
 import { isReservedAgentTool } from "./mcp-name.ts";
 
@@ -39,6 +39,8 @@ function fallbackRenderers(toolName: string): ToolRenderers {
  */
 export function registerPiUiToolRenderer(pi: ExtensionAPI): void {
 	pi.registerToolRenderer((toolName, next): ToolRenderers | undefined => {
+		// Detailed mode (Option C2): pure Pi native rendering.
+		if (getConfig().density === "detailed") return next();
 		// pi-ui's re-registered built-ins and the agent-runner's own tools
 		// keep their own (definition-level) rendering pipeline.
 		if (OWNED_TOOLS.has(toolName) || isReservedAgentTool(toolName)) return next();

@@ -5,7 +5,9 @@ import type { StatsPlacement } from "./box.ts";
 
 export type { StatsPlacement };
 
-export type Density = "minimal" | "default" | "detailed";
+export type Density = "minimal" | "standard" | "detailed";
+export type ChatLayout = "chat" | "classic";
+export type MinimalStyle = "anchor" | "name";
 
 export interface PiUiColors {
   /** Body colour of thinking text (theme token). Default: thinkingText. */
@@ -16,65 +18,62 @@ export interface PiUiColors {
   tools?: Record<string, string>;
 }
 
-export type MinimalStyle = "anchor" | "name";
-
 export interface PiUiConfig {
-  /** Rendering density preset: applies a bundle of per-item budgets. */
+  /** Information density tier: minimal (default), standard, or detailed. */
   density: Density;
-  /** Minimal-density single-line style: `│ ● npm test` (anchor) or
-   *  `➔ Bash ✓ npm test` (name). */
-  minimalStyle: MinimalStyle;
+  /** Conversation layout: chat (right user bubbles) or classic (top-down). */
+  layout: ChatLayout;
+  /** Enable 24-bit diagonal semantic gradient background (G3) on user bubbles. */
+  bubbleGradient: boolean;
   /** Custom colours for thinking / tool names (theme tokens). */
   colors?: PiUiColors;
-  /** Collapsed tool result body lines. 0 = hide output until expand. */
+
+  // Internal per-tier budgets (still overridable in JSON for power users).
+  minimalStyle: MinimalStyle;
   collapsedResultLines: number;
-  /** Where elapsed / file / line stats sit on a tool box. */
   statsPlacement: StatsPlacement;
-  /** Blank rows inside tool boxes. 0 is tight; 1 is the old airy padding. */
   boxPadding: number;
-  /** Files shown in a collapsed Grep tree. */
   grepFileLimit: number;
-  /** Lines of a single-file Read shown when expanded. */
   readLineLimit: number;
-  /** Thinking preview rows when hidden. 0 = plain "Thinking..." label. */
   thinkingLines: number;
-  /** Recent tool cards / messages kept fully rendered. 0 = keep everything. */
-  historyKeep: number;
 }
 
-/**
- * Density presets. Applied on `/pi-ui density <name>` (overwrites the
- * per-item fields); single fields remain adjustable afterwards.
- */
-export const DENSITY_PRESETS: Record<Density, Partial<Omit<PiUiConfig, "density">>> = {
+export const DENSITY_PRESETS: Record<Density, Partial<Omit<PiUiConfig, "density" | "layout" | "bubbleGradient" | "colors">>> = {
   minimal: {
     collapsedResultLines: 0,
     thinkingLines: 1,
-    grepFileLimit: 2,
-    readLineLimit: 10,
+    grepFileLimit: 4,
+    readLineLimit: 30,
     boxPadding: 0,
+    statsPlacement: "bottom-left",
   },
-  default: {
+  standard: {
     collapsedResultLines: 0,
     thinkingLines: 2,
-    grepFileLimit: 4,
-    readLineLimit: 40,
+    grepFileLimit: 5,
+    readLineLimit: 50,
     boxPadding: 0,
+    statsPlacement: "bottom-left",
   },
   detailed: {
-    collapsedResultLines: 6,
-    thinkingLines: 3,
-    grepFileLimit: 8,
-    readLineLimit: 80,
+    collapsedResultLines: 50,
+    thinkingLines: 5,
+    grepFileLimit: 20,
+    readLineLimit: 200,
     boxPadding: 0,
+    statsPlacement: "bottom-left",
   },
 };
 
-const DENSITIES = new Set<Density>(["minimal", "default", "detailed"]);
+const DENSITIES = new Set<Density>(["minimal", "standard", "detailed"]);
+const LAYOUTS = new Set<ChatLayout>(["chat", "classic"]);
 const MINIMAL_STYLES = new Set<MinimalStyle>(["anchor", "name"]);
+const PLACEMENTS = new Set<StatsPlacement>(["bottom-left", "bottom-right", "top-right"]);
 
 const DEFAULT_CONFIG: PiUiConfig = {
-  density: "default",
+  density: "minimal",
+  layout: "chat",
+  bubbleGradient: true,
   minimalStyle: "name",
   collapsedResultLines: 0,
   statsPlacement: "bottom-left",
@@ -82,10 +81,7 @@ const DEFAULT_CONFIG: PiUiConfig = {
   grepFileLimit: 5,
   readLineLimit: 50,
   thinkingLines: 2,
-  historyKeep: 80,
 };
-
-const PLACEMENTS = new Set<StatsPlacement>(["bottom-left", "bottom-right", "top-right"]);
 
 /**
  * Config state lives on globalThis so every extension generation shares it.
@@ -111,7 +107,15 @@ function configPath(): string {
 }
 
 function persist(): void {
-  writeFileSync(configPath(), `${JSON.stringify(store().current, null, 2)}\n`);
+  const current = getConfig();
+  // Persist the clean, simplified user-facing keys (plus colors if set).
+  const out: Record<string, unknown> = {
+    density: current.density,
+    layout: current.layout,
+    bubbleGradient: current.bubbleGradient,
+  };
+  if (current.colors) out.colors = current.colors;
+  writeFileSync(configPath(), `${JSON.stringify(out, null, 2)}\n`);
 }
 
 export function getConfig(): PiUiConfig {
@@ -122,29 +126,44 @@ export function getConfig(): PiUiConfig {
   return fresh;
 }
 
+export function normalizeDensity(raw: string): Density | undefined {
+  const key = raw.trim().toLowerCase();
+  if (key === "minimal" || key === "极简") return "minimal";
+  if (key === "standard" || key === "default" || key === "标准") return "standard";
+  if (key === "detailed" || key === "详细") return "detailed";
+  return undefined;
+}
+
+export function normalizeLayout(raw: string): ChatLayout | undefined {
+  const key = raw.trim().toLowerCase();
+  if (key === "chat" || key === "气泡") return "chat";
+  if (key === "classic" || key === "经典") return "classic";
+  return undefined;
+}
+
 export function loadConfig(): void {
   try {
     const raw: unknown = JSON.parse(readFileSync(configPath(), "utf8"));
     if (typeof raw !== "object" || raw === null) return;
-    const record = raw as {
-      density?: unknown;
-      minimalStyle?: unknown;
-      colors?: unknown;
-      collapsedResultLines?: unknown;
-      statsPlacement?: unknown;
-      boxPadding?: unknown;
-      grepFileLimit?: unknown;
-      readLineLimit?: unknown;
-      thinkingLines?: unknown;
-      historyKeep?: unknown;
+    const record = raw as Record<string, unknown>;
+
+    const density =
+      typeof record.density === "string"
+        ? normalizeDensity(record.density) ?? DEFAULT_CONFIG.density
+        : DEFAULT_CONFIG.density;
+    const next: PiUiConfig = {
+      ...DEFAULT_CONFIG,
+      ...DENSITY_PRESETS[density],
+      density,
     };
-    const next: PiUiConfig = { ...DEFAULT_CONFIG };
-    if (typeof record.density === "string" && DENSITIES.has(record.density as Density)) {
-      next.density = record.density as Density;
+
+    if (typeof record.layout === "string" && LAYOUTS.has(record.layout as ChatLayout)) {
+      next.layout = record.layout as ChatLayout;
     }
-    if (typeof record.minimalStyle === "string" && MINIMAL_STYLES.has(record.minimalStyle as MinimalStyle)) {
-      next.minimalStyle = record.minimalStyle as MinimalStyle;
+    if (typeof record.bubbleGradient === "boolean") {
+      next.bubbleGradient = record.bubbleGradient;
     }
+
     const colors = record.colors as Record<string, unknown> | undefined;
     if (colors && typeof colors === "object") {
       const parsed: PiUiColors = {};
@@ -158,6 +177,11 @@ export function loadConfig(): void {
         if (Object.keys(tools).length > 0) parsed.tools = tools;
       }
       if (Object.keys(parsed).length > 0) next.colors = parsed;
+    }
+
+    // Backwards-compatible JSON overrides for power users.
+    if (typeof record.minimalStyle === "string" && MINIMAL_STYLES.has(record.minimalStyle as MinimalStyle)) {
+      next.minimalStyle = record.minimalStyle as MinimalStyle;
     }
     if (typeof record.collapsedResultLines === "number" && Number.isFinite(record.collapsedResultLines)) {
       next.collapsedResultLines = Math.max(0, Math.floor(record.collapsedResultLines));
@@ -177,21 +201,12 @@ export function loadConfig(): void {
     if (typeof record.thinkingLines === "number" && Number.isFinite(record.thinkingLines)) {
       next.thinkingLines = Math.max(0, Math.min(5, Math.floor(record.thinkingLines)));
     }
-    if (typeof record.historyKeep === "number" && Number.isFinite(record.historyKeep)) {
-      next.historyKeep = Math.max(0, Math.min(2000, Math.floor(record.historyKeep)));
-    }
-    // `density` only records the active preset name; the preset values are
-    // applied by /pi-ui density (which never touches historyKeep — that is
-    // the user's own collapse control and lives outside the presets).
+
+    if (!DENSITIES.has(next.density)) next.density = DEFAULT_CONFIG.density;
     store().current = next;
   } catch {
-    store().current = { ...DEFAULT_CONFIG };
+    store().current = { ...DEFAULT_CONFIG, ...DENSITY_PRESETS[DEFAULT_CONFIG.density] };
   }
-}
-
-export function setMinimalStyle(style: MinimalStyle): void {
-  store().current = { ...getConfig(), minimalStyle: style };
-  persist();
 }
 
 export function applyDensity(density: Density): void {
@@ -199,38 +214,12 @@ export function applyDensity(density: Density): void {
   persist();
 }
 
-export function setCollapsedResultLines(lines: number): void {
-  store().current = { ...getConfig(), collapsedResultLines: Math.max(0, Math.floor(lines)) };
+export function setLayout(layout: ChatLayout): void {
+  store().current = { ...getConfig(), layout };
   persist();
 }
 
-export function setStatsPlacement(placement: StatsPlacement): void {
-  store().current = { ...getConfig(), statsPlacement: placement };
+export function setBubbleGradient(enabled: boolean): void {
+  store().current = { ...getConfig(), bubbleGradient: enabled };
   persist();
 }
-
-export function setBoxPadding(padding: number): void {
-  store().current = { ...getConfig(), boxPadding: Math.max(0, Math.min(2, Math.floor(padding))) };
-  persist();
-}
-
-export function setGrepFileLimit(limit: number): void {
-  store().current = { ...getConfig(), grepFileLimit: Math.max(1, Math.min(20, Math.floor(limit))) };
-  persist();
-}
-
-export function setReadLineLimit(limit: number): void {
-  store().current = { ...getConfig(), readLineLimit: Math.max(1, Math.min(200, Math.floor(limit))) };
-  persist();
-}
-
-export function setThinkingLines(lines: number): void {
-  store().current = { ...getConfig(), thinkingLines: Math.max(0, Math.min(5, Math.floor(lines))) };
-  persist();
-}
-
-export function setHistoryKeep(keep: number): void {
-  store().current = { ...getConfig(), historyKeep: Math.max(0, Math.min(2000, Math.floor(keep))) };
-  persist();
-}
-

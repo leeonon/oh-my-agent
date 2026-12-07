@@ -80,12 +80,20 @@ function refreshCommandCounts(): boolean {
   return changed;
 }
 
-let headerTui: TUI | undefined;
+const TUI_KEY = Symbol.for("pi-ui.tui");
 let welcomePi: ExtensionAPI | undefined;
 
+export function setActiveTui(tui: TUI | undefined): void {
+  if (tui) (globalThis as Record<symbol, unknown>)[TUI_KEY] = tui;
+}
+
+export function getActiveTui(): TUI | undefined {
+  return (globalThis as Record<symbol, unknown>)[TUI_KEY] as TUI | undefined;
+}
+
 /** Best-effort render kick for UI animations elsewhere in pi-ui. */
-export function requestUiRender(): void {
-  headerTui?.requestRender();
+export function requestUiRender(force = false): void {
+  getActiveTui()?.requestRender(force);
 }
 
 function readGitBranch(cwd: string): string | null {
@@ -221,16 +229,17 @@ function claimHeaderWhenSafe(
 
   const claim = () => {
     ctx.ui.setHeader((tui, theme) => {
-      headerTui = tui;
+      setActiveTui(tui);
       prepareHeaderTui(tui);
       return new WelcomeHeader(tui, theme, forceInitialRender, ctx);
     });
   };
 
-  if (!headerTui) {
+  const currentTui = getActiveTui();
+  if (!currentTui) {
     claim();
   } else if (
-    isResourcePanelReady(headerTui) ||
+    isResourcePanelReady(currentTui) ||
     attempt >= MAX_HEADER_CLAIM_RETRIES
   ) {
     claim();
@@ -248,12 +257,11 @@ export function registerWelcome(pi: ExtensionAPI): void {
   pi.on("session_start", (event: SessionStartEvent, ctx) => {
     if (ctx.mode !== "tui") return;
 
-    headerTui = undefined;
     updateProjectState(ctx);
     claimHeaderWhenSafe(ctx, event.reason === "startup", 0);
   });
 
   pi.on("session_shutdown", () => {
-    headerTui = undefined;
+    // Keep global TUI ref across /reload so live refreshes still work.
   });
 }

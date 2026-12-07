@@ -2,45 +2,20 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   applyDensity,
   getConfig,
-  setMinimalStyle,
-  setBoxPadding,
-  setHistoryKeep,
-  setCollapsedResultLines,
-  setGrepFileLimit,
-  setReadLineLimit,
-  setStatsPlacement,
-  setThinkingLines,
-  type StatsPlacement,
+  normalizeDensity,
+  normalizeLayout,
+  setBubbleGradient,
+  setLayout,
 } from "./config.ts";
 import { profileSnapshot, resetProfile } from "./profile.ts";
 import { registerFooter } from "./footer.ts";
 import { registerHeader } from "./header.ts";
 import { registerToolRender } from "./tools.ts";
+import { refreshAllComponents } from "./history.ts";
 import { registerWorking } from "./working.ts";
 
-function parseStatsPlacement(raw: string): StatsPlacement | undefined {
-  const key = raw.trim().toLowerCase();
-  if (key === "bottom-left" || key === "左下") return "bottom-left";
-  if (key === "bottom-right" || key === "右下") return "bottom-right";
-  if (key === "top-right" || key === "右上") return "top-right";
-  return undefined;
-}
-
-interface NumericSetting {
-  key: string;
-  min: number;
-  max: number;
-  apply: (value: number) => void;
-}
-
-const NUMERIC_SETTINGS: NumericSetting[] = [
-  { key: "collapsed-lines", min: 0, max: 200, apply: setCollapsedResultLines },
-  { key: "box-padding", min: 0, max: 2, apply: setBoxPadding },
-  { key: "grep-files", min: 1, max: 20, apply: setGrepFileLimit },
-  { key: "read-lines", min: 1, max: 200, apply: setReadLineLimit },
-  { key: "thinking-lines", min: 0, max: 5, apply: setThinkingLines },
-  { key: "history-keep", min: 0, max: 2000, apply: setHistoryKeep },
-];
+const USAGE =
+  "Usage: /pi-ui [minimal|standard|detailed | layout chat|classic | gradient on|off | profile [reset]]";
 
 export default function (pi: ExtensionAPI): void {
   registerHeader(pi);
@@ -49,89 +24,153 @@ export default function (pi: ExtensionAPI): void {
   registerToolRender(pi);
 
   pi.registerCommand("pi-ui", {
-    description: "pi-ui config (collapsed-lines, stats, thinking-lines, ...)",
+    description: "pi-ui config (minimal | standard | detailed | layout | profile)",
+    getArgumentCompletions(argumentPrefix) {
+      const config = getConfig();
+      const mark = (active: boolean) => (active ? " [当前]" : "");
+      const all = [
+        {
+          value: "minimal",
+          label: `minimal${mark(config.density === "minimal")}`,
+          description: "极简：单行 Turn 胶囊，3 级点击展开",
+        },
+        {
+          value: "standard",
+          label: `standard${mark(config.density === "standard")}`,
+          description: "标准：每条工具占一行，点击展开/折叠",
+        },
+        {
+          value: "detailed",
+          label: `detailed${mark(config.density === "detailed")}`,
+          description: "详细：纯 Pi 原生全量展开",
+        },
+        {
+          value: "layout chat",
+          label: `layout chat${mark(config.layout === "chat")}`,
+          description: "Chat 布局：右侧用户纯色块气泡 + 时间戳",
+        },
+        {
+          value: "layout classic",
+          label: `layout classic${mark(config.layout === "classic")}`,
+          description: "经典布局：Pi 原生上下排列",
+        },
+        {
+          value: "gradient on",
+          label: `gradient on${mark(config.bubbleGradient)}`,
+          description: "开启用户气泡 G3 对角流光渐变 + 语义色",
+        },
+        {
+          value: "gradient off",
+          label: `gradient off${mark(!config.bubbleGradient)}`,
+          description: "关闭渐变，使用主题纯色气泡",
+        },
+        {
+          value: "profile",
+          label: "profile",
+          description: "查看渲染性能剖析快照",
+        },
+        {
+          value: "profile reset",
+          label: "profile reset",
+          description: "重置渲染性能剖析数据",
+        },
+      ];
+      const prefix = argumentPrefix.trim().toLowerCase();
+      if (!prefix) return all;
+      const matched = all.filter(
+        (item) =>
+          item.value.toLowerCase().includes(prefix) ||
+          item.description.toLowerCase().includes(prefix),
+      );
+      return matched.length > 0 ? matched : null;
+    },
     handler: async (args, ctx) => {
       const trimmed = args.trim();
       const summary = () => {
         const config = getConfig();
-        const parts = NUMERIC_SETTINGS.map(
-          (setting) => `${setting.key}=${getConfigKey(config, setting.key)}`,
-        );
-        return `density=${config.density}/${config.minimalStyle} stats=${config.statsPlacement} ${parts.join(" ")}`;
+        return `density=${config.density} layout=${config.layout} gradient=${config.bubbleGradient ? "on" : "off"}`;
       };
+
       if (!trimmed) {
-        ctx.ui.notify(`${summary()} (collapsed-lines 0 = hide output until ctrl+o)`, "info");
+        ctx.ui.notify(`${summary()}  (${USAGE})`, "info");
         return;
       }
 
-      const stats = trimmed.match(/^stats(?:\s+(\S+))?$/i);
-      if (stats) {
-        const raw = stats[1];
-        if (raw === undefined) {
+      // Direct shorthand: /pi-ui minimal | standard | detailed
+      const directDensity = normalizeDensity(trimmed);
+      if (directDensity) {
+        applyDensity(directDensity);
+        refreshAllComponents();
+        ctx.ui.notify(summary(), "info");
+        return;
+      }
+
+      // Backwards-compatible: /pi-ui density <tier>
+      const densityMatch = trimmed.match(/^density(?:\s+(\S+))?$/i);
+      if (densityMatch) {
+        const raw = densityMatch[1];
+        if (!raw) {
+          ctx.ui.notify(`${summary()} (minimal | standard | detailed)`, "info");
+          return;
+        }
+        const parsed = normalizeDensity(raw);
+        if (!parsed) {
+          ctx.ui.notify("Usage: /pi-ui minimal|standard|detailed", "warning");
+          return;
+        }
+        applyDensity(parsed);
+        refreshAllComponents();
+        ctx.ui.notify(summary(), "info");
+        return;
+      }
+
+      // Layout: /pi-ui layout chat | classic
+      const layoutMatch = trimmed.match(/^layout(?:\s+(\S+))?$/i);
+      if (layoutMatch) {
+        const raw = layoutMatch[1];
+        if (!raw) {
+          ctx.ui.notify(`${summary()} (chat | classic)`, "info");
+          return;
+        }
+        const parsed = normalizeLayout(raw);
+        if (!parsed) {
+          ctx.ui.notify("Usage: /pi-ui layout chat|classic", "warning");
+          return;
+        }
+        setLayout(parsed);
+        refreshAllComponents();
+        ctx.ui.notify(summary(), "info");
+        return;
+      }
+
+      // Gradient: /pi-ui gradient on | off
+      const gradientMatch = trimmed.match(/^gradient(?:\s+(\S+))?$/i);
+      if (gradientMatch) {
+        const raw = gradientMatch[1]?.trim().toLowerCase();
+        if (!raw) {
+          ctx.ui.notify(`${summary()} (on | off)`, "info");
+          return;
+        }
+        if (raw === "on" || raw === "true" || raw === "1" || raw === "开") {
+          setBubbleGradient(true);
+          refreshAllComponents();
           ctx.ui.notify(summary(), "info");
           return;
         }
-        const placement = parseStatsPlacement(raw);
-        if (!placement) {
-          ctx.ui.notify("Usage: /pi-ui stats bottom-left|bottom-right|top-right", "warning");
-          return;
-        }
-        setStatsPlacement(placement);
-        ctx.ui.notify(summary(), "info");
-        return;
-      }
-
-      for (const setting of NUMERIC_SETTINGS) {
-        const match = trimmed.match(new RegExp(`^${setting.key}(?:\\s+(\\d+))?$`, "i"));
-        if (!match) continue;
-        const raw = match[1];
-        if (raw === undefined) {
+        if (raw === "off" || raw === "false" || raw === "0" || raw === "关") {
+          setBubbleGradient(false);
+          refreshAllComponents();
           ctx.ui.notify(summary(), "info");
           return;
         }
-        const value = Math.max(setting.min, Math.min(setting.max, Number(raw)));
-        setting.apply(value);
-        ctx.ui.notify(summary(), "info");
+        ctx.ui.notify("Usage: /pi-ui gradient on|off", "warning");
         return;
       }
 
-      const density = trimmed.match(/^density(?:\s+(\S+))?$/i);
-      if (density) {
-        const raw = density[1];
-        if (raw === undefined) {
-          ctx.ui.notify(`${summary()} (minimal | default | detailed)`, "info");
-          return;
-        }
-        const name = raw.trim().toLowerCase();
-        if (name !== "minimal" && name !== "default" && name !== "detailed") {
-          ctx.ui.notify("Usage: /pi-ui density minimal|default|detailed", "warning");
-          return;
-        }
-        applyDensity(name);
-        ctx.ui.notify(summary(), "info");
-        return;
-      }
-
-      const minimalStyle = trimmed.match(/^minimal-style(?:\s+(\S+))?$/i);
-      if (minimalStyle) {
-        const raw = minimalStyle[1];
-        if (raw === undefined) {
-          ctx.ui.notify(`${summary()} (anchor | name)`, "info");
-          return;
-        }
-        const name = raw.trim().toLowerCase();
-        if (name !== "anchor" && name !== "name") {
-          ctx.ui.notify("Usage: /pi-ui minimal-style anchor|name", "warning");
-          return;
-        }
-        setMinimalStyle(name);
-        ctx.ui.notify(summary(), "info");
-        return;
-      }
-
-      const profile = trimmed.match(/^profile(?:\s+(reset))?$/i);
-      if (profile) {
-        if (profile[1]) {
+      // Profiler: /pi-ui profile [reset]
+      const profileMatch = trimmed.match(/^profile(?:\s+(reset))?$/i);
+      if (profileMatch) {
+        if (profileMatch[1]) {
           resetProfile();
           ctx.ui.notify("profile reset", "info");
           return;
@@ -140,29 +179,7 @@ export default function (pi: ExtensionAPI): void {
         return;
       }
 
-      ctx.ui.notify(
-        "Usage: /pi-ui [density minimal|default|detailed | minimal-style anchor|name | collapsed-lines 0-200 | stats bottom-left|bottom-right|top-right | box-padding 0-2 | grep-files 1-20 | read-lines 1-200 | thinking-lines 0-5 | history-keep 0-2000 | profile [reset]]",
-        "warning",
-      );
+      ctx.ui.notify(USAGE, "warning");
     },
   });
-}
-
-function getConfigKey(config: ReturnType<typeof getConfig>, key: string): number {
-  switch (key) {
-    case "collapsed-lines":
-      return config.collapsedResultLines;
-    case "box-padding":
-      return config.boxPadding;
-    case "grep-files":
-      return config.grepFileLimit;
-    case "read-lines":
-      return config.readLineLimit;
-    case "thinking-lines":
-      return config.thinkingLines;
-    case "history-keep":
-      return config.historyKeep;
-    default:
-      return 0;
-  }
 }

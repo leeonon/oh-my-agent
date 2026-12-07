@@ -9,6 +9,17 @@
 import { AssistantMessageComponent, type Theme } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { getConfig } from "./config.ts";
+import {
+  beginNewTurn,
+  bindComponentToTurn,
+  handleMinimalTurnClick,
+  isTurnLeader,
+  renderMinimalTurnCapsule,
+  resetActiveTurn,
+  setMinimalTurnTheme,
+  settleActiveTurn,
+  updateTurnThinking,
+} from "./minimal-turn.ts";
 import { formatThoughtDuration, createThinkingBlock } from "./thinking-block.ts";
 import { requestUiRender } from "./welcome/index.ts";
 
@@ -174,7 +185,12 @@ export function registerThinkingEvents(pi: RegisterEventsApi): void {
     // A new turn ends any previous thinking run, even if its boundary event
     // was swallowed by provider quirks.
     const role = (event as { message?: { role?: string } }).message?.role;
-    if (role === "user" || role === "assistant") finishThinking();
+    if (role === "user") {
+      finishThinking();
+      beginNewTurn();
+    } else if (role === "assistant") {
+      finishThinking();
+    }
   });
 
   pi.on("message_update", (event: unknown) => {
@@ -235,10 +251,14 @@ export function registerThinkingEvents(pi: RegisterEventsApi): void {
     if (!message || message.role !== "assistant") return;
     if (messageHasAgentTool(message)) return;
     finishThinking();
+    const hasTools = Boolean(message.content?.some((b) => b.type === "toolCall"));
+    if (!hasTools) settleActiveTurn();
   });
 
   pi.on("session_start", (_event: unknown, ctx: unknown) => {
     activeTheme = (ctx as { ui?: { theme?: Theme } } | undefined)?.ui?.theme;
+    setMinimalTurnTheme(activeTheme);
+    resetActiveTurn();
     durations.clear();
     streamingHosts.clear();
     latestHost = undefined;
@@ -247,6 +267,7 @@ export function registerThinkingEvents(pi: RegisterEventsApi): void {
 
   pi.on("session_shutdown", () => {
     finishThinking();
+    resetActiveTurn();
     durations.clear();
   });
 }
@@ -290,7 +311,15 @@ function thinkingRuns(host: Host, message: AssistantLike): ThinkingRun[] {
   return runs;
 }
 
+/** Spacer-shaped component check without cross-copy instanceof. */
+function isSpacerLike(component: unknown): boolean {
+  return (component as { constructor?: { name?: string } } | undefined)?.constructor?.name === "Spacer";
+}
+
 function postProcess(host: Host, message: AssistantLike): void {
+  const density = getConfig().density;
+  if (density === "detailed") return;
+
   const runs = thinkingRuns(host, message);
   if (runs.length === 0) return;
   const regions = host.contentContainer.children.filter(isRegionLike);
@@ -303,6 +332,76 @@ function postProcess(host: Host, message: AssistantLike): void {
         block.type === "toolCall",
     );
   };
+
+  // Minimal mode (Option B2): fuse all thinking runs + tools of this turn into
+  // a single live Turn Capsule rendered by the turn's leader component.
+  if (density === "minimal") {
+    const turn = bindComponentToTurn(host, true);
+    const leader = isTurnLeader(host);
+    let capsulePlaced = false;
+    const toRemove = new Set<Component>();
+
+    for (let i = 0; i < runs.length && i < regions.length; i++) {
+      const run = runs[i];
+      if (!run) continue;
+      const region = regions[i];
+      if (!region) continue;
+      const index = host.contentContainer.children.indexOf(region);
+      if (index < 0) continue;
+
+      const streamingFallback =
+        Boolean(host.isStreaming) &&
+        !isSettled(message) &&
+        i === lastRunIndex &&
+        !hasFollowUp(run.endIndex);
+      const runActive =
+        i === lastRunIndex &&
+        Boolean((active && active.timestamp === message.timestamp) || streamingFallback);
+      if (streamingFallback) {
+        lastDeltaAt = Date.now();
+        ensureTicker();
+      }
+      const doneDuration = durations.get(message.timestamp ?? -1)?.get(run.startIndex);
+      const runKey = `${message.timestamp ?? 0}:${run.startIndex}`;
+      updateTurnThinking(turn, runKey, run.text, runActive, doneDuration);
+
+      if (leader && !capsulePlaced) {
+        capsulePlaced = true;
+        host.contentContainer.children[index] = {
+          render(width: number): string[] {
+            return renderMinimalTurnCapsule(turn, activeTheme, width, host.outputPad);
+          },
+          invalidate() {},
+          handleMouse(event: { type?: string; button?: string; y?: number }): { handled: boolean } | undefined {
+            if (event.type !== "click" || (event.button !== undefined && event.button !== "left")) {
+              return undefined;
+            }
+            return handleMinimalTurnClick(turn, event.y) ? { handled: true } : undefined;
+          },
+        };
+      } else {
+        // Remove hidden thinking region and its trailing Spacer(1) so empty
+        // intermediate assistant messages don't leave stacked blank lines.
+        toRemove.add(region);
+        const next = host.contentContainer.children[index + 1];
+        if (next && isSpacerLike(next)) toRemove.add(next);
+      }
+    }
+
+    if (toRemove.size > 0) {
+      host.contentContainer.children = host.contentContainer.children.filter(
+        (child) => !toRemove.has(child),
+      );
+      // If only leading/trailing Spacers remain (no visible text or capsule),
+      // collapse the whole container to zero lines.
+      const hasVisible = host.contentContainer.children.some((child) => !isSpacerLike(child));
+      if (!hasVisible) {
+        host.contentContainer.children = [];
+      }
+    }
+    return;
+  }
+
   for (let i = 0; i < runs.length && i < regions.length; i++) {
     const run = runs[i];
     if (!run || !run.hidden) continue;
@@ -369,9 +468,12 @@ function postProcess(host: Host, message: AssistantLike): void {
 
 export function installThinking(): void {
   const proto = AssistantMessageComponent.prototype as unknown as PatchedProto & Host;
-  if (isOurs(proto.updateContent)) return;
-
-  const original = proto.updateContent;
+  // Unwrap previous pi-ui generation so /reload always activates updated code.
+  const current = proto.updateContent as ((this: Host, message: AssistantLike, isStreaming?: boolean) => void) & {
+    [MARK]?: boolean;
+    [ORIGINAL]?: (this: Host, message: AssistantLike, isStreaming?: boolean) => void;
+  };
+  const original = current?.[MARK] && typeof current[ORIGINAL] === "function" ? current[ORIGINAL] : current;
   const patched = function (this: Host, message: AssistantLike, isStreaming?: boolean) {
     // Invalidate-driven rebuilds drop the streaming flag; preserving it stops
     // visible-mode flicker (same fix cc applies for mermaid).
@@ -381,6 +483,18 @@ export function installThinking(): void {
     latestTimestamp = message?.timestamp;
     if (active && active.timestamp === latestTimestamp && !isSettled(message)) {
       streamingHosts.add(this);
+    }
+
+    // Detailed mode (Option C2): pure Pi native full expansion of thinking.
+    if (getConfig().density === "detailed") {
+      const prevHide = this.hideThinkingBlock;
+      this.hideThinkingBlock = false;
+      try {
+        original.call(this, message, this.isStreaming);
+      } finally {
+        this.hideThinkingBlock = prevHide;
+      }
+      return;
     }
 
     original.call(this, message, this.isStreaming);

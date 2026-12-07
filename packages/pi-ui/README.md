@@ -1,6 +1,6 @@
 # pi-ui
 
-Pi coding agent 的 UI 增强扩展包：启动页、思考块渲染、工具卡片、历史折叠、性能剖析，全部在一个包里，源码进 monorepo（`~/.agents/packages/pi-ui`），运行时由 settings.json 以本地路径加载。
+Pi coding agent 的 UI 增强扩展包：启动页、Chat 左右布局气泡、三档信息密度、思考块与工具卡片、静息 O(1) 渲染缓存、性能剖析，全部在一个包里，源码进 monorepo（`~/.agents/packages/pi-ui`），运行时由 settings.json 以本地路径加载。
 
 ```bash
 # 开发期本地加载（settings.json packages 数组）
@@ -25,18 +25,30 @@ Pi coding agent 的 UI 增强扩展包：启动页、思考块渲染、工具卡
 - **原生资源列表移除**：pi 原生会在 header 下方渲染 `[Context]/[Skills]/[Prompts]/[Extensions]/[Extension issues]` 详细列表（扩展多时占满一屏）。pi-ui 会定位并摘除这个容器（幂等，pi 重建就再摘），资源信息以数量形式收进卡片。诊断日志写入 `/tmp/pi-ui-welcome-debug.log`
 - 资源计数数据源：`ctx.getCommands()` 按 source 统计 skills/prompts（轮询刷新，命令注册完成后自动出现）；extensions 数取 settings.json 的 packages 长度
 
-### 2. 思考块（thinking）
+### 2. Chat 左右布局与用户气泡（user-bubble）
 
-接管 assistant 消息的思考区域渲染：
+`layout: "chat"`（默认）将用户消息渲染为右侧自适应气泡，助手回复与工具保持左侧全宽：
 
-- **流式态**：`✻ Thinking…` 扫光动画（亮带滑过暗斜体底文）+ `· Ns` 计时；正文带 muted `│` 竖线引导，按 `thinkingLines` 显示尾部预览
-- **完成态**：`Thought for Ns`；agent 仍在执行时标题后挂四帧呼吸脉冲（`·→•→•→•`，180ms/帧，亮度呼吸），任务结束定格暗色 `·`
-- **内联 markup**：思考文本里的 `` `code` ``（accent 加粗）、`**bold**`（加粗）、`# 标题`（加粗）、`- 列表`（muted `•` 圆点）都被渲染，不再裸露记号
-- **树状连接符**（ctrl+o 展开态、多段思考）：段间 `├─`/`└─` 连接、段内 `│` 延续、末段自动换角
-- 事件驱动 + 流式兜底双通道判定思考活动（provider 不回传 thinking 事件时也能正确显示/收尾）；思考时长经 session entry 持久化，reload 后不丢
-- ctrl+o 切换全文展开
+- **自适应宽度**：贴合内容收缩，上限 `min(72%, 84 列)`；终端宽度 `< 60` 列自动降级为原生全宽
+- **G3 对角流光渐变 + 语义色**（`bubbleGradient: true`，默认开启）：
+  - 24-bit TrueColor 2D 对角渐变 + 右侧强调色光轨 `┃` + 上下 0.5 行半高块呼吸留白（`▄`/`▀` 与半轨 `╻`/`╹`）
+  - **普通对话**：深海青蓝渐变 + 青色光轨；**Skill / Prompt 模板**（含 frontmatter 或 `/command`）：暮紫极光渐变 + 暮紫光轨
+  - 关闭渐变（`/pi-ui gradient off`）时回退为主题纯色 `userMessageBg`
+- **Frontmatter 自动提炼**：自动识别 `--- description: ... ---`，渲染为气泡顶部 `✦ 标题` + 右上角时间戳 `HH:MM` + 细分割线；短消息直接单行内联时间
+- **终端特性保留**：完整保留首末行 OSC 133 语义跳转标记，并做实例级渲染缓存
 
-### 3. 工具卡片（tools / 渲染器）
+### 3. 三档信息密度（minimal / standard / detailed）
+
+- **`minimal`（极简，默认）**：整个 Turn 的思考与工具调用（保留 `Agent` 子代理让位）融合为左对齐单行胶囊：
+  - 思考阶段：`✻ thinking... <最新单行思考文本实时滚动>`
+  - 执行阶段：`⟳ Working... · <Tool> <摘要> (已完成/总数) ▸`
+  - 完成定格：`▸ Worked [for Ns] · [thought] · N tools · +A -D`
+  - **3 级点击钻取**：点标题行展开「思考节点 + 工具列表」→ 点思考/工具标题行展开完整内容（点击展开后的正文区域不误触折叠，方便选中复制）
+- **`standard`（标准）**：每个工具折叠展示为单行摘要（如 `➔ Bash ✓ npm test — passed`），点击展开为完整工具详情盒（展开即完整输出，无 50 行截断），再点折叠回单行；思考块显示标题 + 2 行尾部预览
+- **`detailed`（详细）**：纯 Pi 原生全量展开（思考块与所有工具调用直接透传 Pi 原生渲染器且强制 `expanded: true`）
+- **原地实时切换**：执行 `/pi-ui minimal|standard|detailed`、`/pi-ui layout`、`/pi-ui gradient` 会按文档顺序重建屏幕上的会话组件并强制重绘，无需 `/reload` 或重启 Pi
+
+### 4. 思考块与工具卡片（thinking / tools）
 
 通过 `pi.registerTool`（内置工具定义级覆盖）+ `pi.registerToolRenderer`（未知工具链式 resolver）双层接管：
 
@@ -50,11 +62,11 @@ Pi coding agent 的 UI 增强扩展包：启动页、思考块渲染、工具卡
 - **批组合并（batching）**：连续的 quiet 工具（read/ls/find）调用合并为单个无框树面板（首个调用渲染整板，其余零行），新消息/非批组工具/会话重置自动断组
 - **fitLine 兜底**：所有自绘行强制截断到终端宽度，超宽不崩
 
-### 4. 历史折叠（history）
+### 5. 静息组件 O(1) 渲染缓存（history.ts）
 
-超长会话每键击全量重绘很卡。`historyKeep` 只让最近 N 个工具卡片 / assistant 消息完整渲染，更早的渲染为零行（边界处一条 marker）。门控在渲染路径内逐帧重估，窗口自动滑动，无需失效风暴。0 = 关闭。
+Pi 的 TUI 每次键击都会遍历整个会话树调用每个历史组件的 `render(width)`。`pi-ui` 不隐藏历史消息，而是为已完成的 `UserMessageComponent`、`AssistantMessageComponent`、`ToolExecutionComponent` 与极简 `MinimalTurn` 胶囊全部建立组件级 `string[]` 渲染缓存，历史消息重绘降为 O(1) 指针返回（零分配、零 ANSI 重算），兼顾完整可滚历史与流畅打字手感。
 
-### 5. 渲染剖析器（profiler）
+### 6. 渲染剖析器（profiler）
 
 包裹 pi 热点组件的原型方法，累计调用次数与耗时（跨 reload 存活，globalThis 存储），用于定位失效风暴来源。`/pi-ui profile` 查看、`/pi-ui profile reset` 重置。
 
@@ -62,57 +74,34 @@ Pi coding agent 的 UI 增强扩展包：启动页、思考块渲染、工具卡
 
 ## 配置项
 
-配置文件：`~/.pi/agent/pi-ui.json`（JSON，启动读取；命令修改即时写回）。所有数值命令都支持「只写键名」查看当前值。
+配置文件：`~/.pi/agent/pi-ui.json`（JSON，启动读取；命令修改即时写回）。
 
-| 配置键 | 命令 | 默认 | 范围 | 说明 |
+| 配置键 | 命令 | 默认 | 可选值 | 说明 |
 |---|---|---|---|---|
-| `collapsedResultLines` | `/pi-ui collapsed-lines N` | `0` | 0–200 | 工具结果折叠时的正文行数；0 = 隐藏输出直到 ctrl+o 展开 |
-| `statsPlacement` | `/pi-ui stats <位置>` | `bottom-left` | bottom-left / bottom-right / top-right | 工具盒上耗时/文件/行数统计的位置（支持中文：左下/右下/右上） |
-| `boxPadding` | `/pi-ui box-padding N` | `0` | 0–2 | 工具盒内部空行数；0 紧凑 |
-| `grepFileLimit` | `/pi-ui grep-files N` | `5` | 1–20 | Grep 折叠面板显示的文件数 |
-| `readLineLimit` | `/pi-ui read-lines N` | `50` | 1–200 | Read 单文件展开行数 |
-| `thinkingLines` | `/pi-ui thinking-lines N` | `2` | 0–5 | 思考折叠时的尾部预览行数；0 = 只显示纯 Thinking 标签 |
-| `historyKeep` | `/pi-ui history-keep N` | `80` | 0–2000 | 历史折叠窗口（完整渲染的近期卡片/消息数）；0 = 关闭折叠 |
+| `density` | `/pi-ui minimal\|standard\|detailed` | `minimal` | `minimal` / `standard` / `detailed` | 三档信息密度：<br>• **minimal（极简，默认）**：单行 Turn 融合胶囊，3 级点击钻取展开<br>• **standard（标准）**：每条工具占一行，点击展开完整详情盒、再点折叠回单行<br>• **detailed（详细）**：纯 Pi 原生全量展开 |
+| `layout` | `/pi-ui layout chat\|classic` | `chat` | `chat` / `classic` | 会话布局：`chat` 为右侧气泡 + 时间戳（宽度 `< 60` 自动降级）；`classic` 为 Pi 原生上下布局 |
+| `bubbleGradient` | `/pi-ui gradient on\|off` | `true` | `true` / `false` | 用户气泡背景：开启为 G3 24-bit 对角流光渐变 + 语义色（普通对话深海青蓝 / Skill 模板暮紫极光），关闭回退主题纯色 |
 
 配置文件示例：
 
 ```json
 {
-  "collapsedResultLines": 0,
-  "statsPlacement": "top-right",
-  "boxPadding": 0,
-  "grepFileLimit": 5,
-  "readLineLimit": 50,
-  "thinkingLines": 2,
-  "historyKeep": 80
+  "density": "minimal",
+  "layout": "chat",
+  "bubbleGradient": true
 }
 ```
-
-### 极简单行的两种风格（minimalStyle）
-
-`density: "minimal"` 下每张工具卡折叠为一行，风格可切换（`/pi-ui minimal-style anchor|name`，配置键 `minimalStyle`，默认 `anchor`）：
-
-```
-│ $ npm run build && npm test --coverage → all tests passed (42)   ← anchor：│ 导轨 + 语义锚点字符
-│ ± src/a/b/c/config.ts → applied                                    （$ bash ● read ± edit ○ 搜索 ≡ ls * 其他）
-│ ➔ Bash ✓ npm test --coverage — passed                           ← name：彩色工具名 + 状态符
-```
-
-- 运行中整行 warning 色、失败 error 色、完成低对比暗色（anchor 风格遵循 pi-tool-call-markers 的低对比语义）
-- 摘要**保尾截断**：超长时 `…` + 尾部（命令的关键参数在尾部）
-- `→ 结果尾` 展示结果首行摘要；ctrl+o 展开该卡恢复完整盒子
 
 ## 命令
 
 ```
-/pi-ui                                  # 查看全部当前值
-/pi-ui collapsed-lines 30               # 折叠正文行数
-/pi-ui stats top-right                  # 统计位置（支持 左下/右下/右上）
-/pi-ui box-padding 1                    # 盒内空行
-/pi-ui grep-files 8                     # grep 文件数
-/pi-ui read-lines 80                    # read 行数
-/pi-ui thinking-lines 3                 # 思考预览行数
-/pi-ui history-keep 120                 # 历史折叠窗口
+/pi-ui                                  # 查看当前配置（输入 /pi-ui 空格弹出补全提示）
+/pi-ui minimal                          # 极简模式（默认：单行 Turn 胶囊 + 3 级点击展开）
+/pi-ui standard                         # 标准模式（每条工具单行摘要，点击展开/折叠）
+/pi-ui detailed                         # 详细模式（纯 Pi 原生全量展开）
+/pi-ui layout chat                      # Chat 左右布局（右侧用户气泡 + 时间戳）
+/pi-ui layout classic                   # Pi 原生上下布局
+/pi-ui gradient on|off                  # 开启/关闭用户气泡 G3 对角流光渐变
 /pi-ui profile                          # 渲染剖析快照
 /pi-ui profile reset                    # 重置剖析数据
 ```

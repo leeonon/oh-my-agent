@@ -385,12 +385,10 @@ function renderLoneRead(
   );
   if (!expanded || member.status !== "done") return [head];
   const lines = member.contentLines ?? [];
-  const limit = getConfig().readLineLimit;
-  const shown = lines.slice(0, limit);
-  const rows = shown.map((line) => truncateToWidth(`  ${theme.fg("muted", line)}`, width, "…"));
+  const rows = lines.map((line) => truncateToWidth(`  ${theme.fg("muted", line)}`, width, "…"));
   const total = member.lineCount ?? lines.length;
-  if (total > shown.length) {
-    rows.push(truncateToWidth(`  ${theme.fg("dim", `… ${total - shown.length} more`)}`, width, "…"));
+  if (total > lines.length) {
+    rows.push(truncateToWidth(`  ${theme.fg("dim", `… ${total - lines.length} more`)}`, width, "…"));
   }
   return [head, ...rows];
 }

@@ -32,7 +32,7 @@ function countLine(theme: Theme, count: number, unit: CountUnit): Component {
   return lineComponent(theme.fg("muted", `↳ ${count} ${label} returned`));
 }
 
-const READ_PREVIEW_CAP = 200;
+const READ_PREVIEW_CAP = 2000;
 
 function readPreviewFromResult(
   text: string,

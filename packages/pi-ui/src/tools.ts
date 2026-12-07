@@ -12,6 +12,7 @@ import {
   createReadToolDefinition,
   createWriteToolDefinition,
   type ExtensionAPI,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { renderBashCall, renderBashResult } from "./bash-box.ts";
 import {
@@ -20,11 +21,12 @@ import {
   renderWriteBoxCall,
   renderWriteBoxResult,
 } from "./mutation-box.ts";
-import { loadConfig } from "./config.ts";
+import { getConfig, loadConfig } from "./config.ts";
 import { registerPiUiToolRenderer } from "./decorate.ts";
-import { installProfiler, profileSnapshot, resetProfile } from "./profile.ts";
+import { installProfiler } from "./profile.ts";
 import { installThinking, registerThinkingEvents } from "./thinking.ts";
 import { installHistory } from "./history.ts";
+import { installUserBubble } from "./user-bubble.ts";
 import { renderGrepCall, renderGrepResult } from "./grep-view.ts";
 import {
   renderFindCall,
@@ -33,9 +35,41 @@ import {
 } from "./tool-call.ts";
 import { batchAwareResult } from "./tool-result.ts";
 
+/** In `detailed` mode (Option C2), delegate straight to Pi's native tool
+ *  renderers with `expanded: true`. */
+function withDetailedCall<TDef extends ToolDefinition<any, any, any>>(
+  nativeDef: TDef,
+  piUiCall: NonNullable<TDef["renderCall"]>,
+): NonNullable<TDef["renderCall"]> {
+  return ((args: any, theme: any, context: any) => {
+    if (getConfig().density === "detailed" && nativeDef.renderCall) {
+      return nativeDef.renderCall(args, theme, { ...context, expanded: true });
+    }
+    return piUiCall(args, theme, context);
+  }) as NonNullable<TDef["renderCall"]>;
+}
+
+function withDetailedResult<TDef extends ToolDefinition<any, any, any>>(
+  nativeDef: TDef,
+  piUiResult: NonNullable<TDef["renderResult"]>,
+): NonNullable<TDef["renderResult"]> {
+  return ((result: any, options: any, theme: any, context: any) => {
+    if (getConfig().density === "detailed" && nativeDef.renderResult) {
+      return nativeDef.renderResult(
+        result,
+        { ...options, expanded: true },
+        theme,
+        { ...context, expanded: true },
+      );
+    }
+    return piUiResult(result, options, theme, context);
+  }) as NonNullable<TDef["renderResult"]>;
+}
+
 export function registerToolRender(pi: ExtensionAPI): void {
   loadConfig();
   registerPiUiToolRenderer(pi);
+  installUserBubble(pi);
   installThinking();
   registerThinkingEvents(pi);
   installHistory(pi);
@@ -66,8 +100,8 @@ export function registerToolRender(pi: ExtensionAPI): void {
       );
     },
     renderShell: "self",
-    renderCall: renderReadCall,
-    renderResult: batchAwareResult("read"),
+    renderCall: withDetailedCall(read, renderReadCall),
+    renderResult: withDetailedResult(read, batchAwareResult("read")),
   });
 
   const ls = createLsToolDefinition(process.cwd());
@@ -82,8 +116,8 @@ export function registerToolRender(pi: ExtensionAPI): void {
         ctx,
       );
     },
-    renderCall: renderLsCall,
-    renderResult: batchAwareResult("ls"),
+    renderCall: withDetailedCall(ls, renderLsCall),
+    renderResult: withDetailedResult(ls, batchAwareResult("ls")),
   });
 
   const find = createFindToolDefinition(process.cwd());
@@ -98,8 +132,8 @@ export function registerToolRender(pi: ExtensionAPI): void {
         ctx,
       );
     },
-    renderCall: renderFindCall,
-    renderResult: batchAwareResult("find"),
+    renderCall: withDetailedCall(find, renderFindCall),
+    renderResult: withDetailedResult(find, batchAwareResult("find")),
   });
 
   const bash = createBashToolDefinition(process.cwd());
@@ -115,8 +149,8 @@ export function registerToolRender(pi: ExtensionAPI): void {
       );
     },
     renderShell: "self",
-    renderCall: renderBashCall,
-    renderResult: renderBashResult,
+    renderCall: withDetailedCall(bash, renderBashCall),
+    renderResult: withDetailedResult(bash, renderBashResult),
   });
 
   const edit = createEditToolDefinition(process.cwd());
@@ -132,8 +166,8 @@ export function registerToolRender(pi: ExtensionAPI): void {
       );
     },
     renderShell: "self",
-    renderCall: renderEditBoxCall,
-    renderResult: renderEditBoxResult,
+    renderCall: withDetailedCall(edit, renderEditBoxCall),
+    renderResult: withDetailedResult(edit, renderEditBoxResult),
   });
 
   const write = createWriteToolDefinition(process.cwd());
@@ -149,8 +183,8 @@ export function registerToolRender(pi: ExtensionAPI): void {
       );
     },
     renderShell: "self",
-    renderCall: renderWriteBoxCall,
-    renderResult: renderWriteBoxResult,
+    renderCall: withDetailedCall(write, renderWriteBoxCall),
+    renderResult: withDetailedResult(write, renderWriteBoxResult),
   });
 
   const grep = createGrepToolDefinition(process.cwd());
@@ -166,7 +200,7 @@ export function registerToolRender(pi: ExtensionAPI): void {
       );
     },
     renderShell: "self",
-    renderCall: renderGrepCall,
-    renderResult: renderGrepResult,
+    renderCall: withDetailedCall(grep, renderGrepCall),
+    renderResult: withDetailedResult(grep, renderGrepResult),
   });
 }

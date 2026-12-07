@@ -10,7 +10,7 @@ import {
 } from "./parse.ts";
 
 const COLLAPSED_ROWS = 36;
-const EXPANDED_ROWS = 160;
+const EXPANDED_ROWS = Number.MAX_SAFE_INTEGER;
 const MAX_HL_CHARS = 12_000;
 const MAX_HL_ROWS = 120;
 

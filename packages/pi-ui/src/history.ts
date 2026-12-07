@@ -1,9 +1,13 @@
-// History collapse: with huge transcripts Pi re-renders the whole document on
-// every keystroke. This keeps only the most recent N tool cards / assistant
-// messages fully rendered; older ones render zero lines (the boundary item
-// shows a single marker line). Gating happens inside the render path and is
-// re-evaluated per frame, so the window slides without invalidation sweeps.
-// Toggle: /pi-ui history-keep N (0 = off).
+// Render-path integration for density tiers + settled-component render caching:
+// - `density === "minimal"` (Option B2): aggregates all tools in a turn into
+//   the single Turn Capsule rendered by the turn leader (3-level click expand).
+// - `density === "standard"`: one clean line per tool (`➔ Bash ✓ cmd — tail`),
+//   click to expand into full box, click again to collapse back to one line.
+// - `density === "detailed"` (Option C2): forces tools expanded so Pi renders
+//   them in full native mode.
+// - Settled-component render cache: caches rendered `string[]` for settled
+//   ToolExecutionComponent & AssistantMessageComponent instances so historical
+//   re-renders on every keystroke are O(1) pointer returns with zero allocations.
 
 import {
   AssistantMessageComponent,
@@ -11,51 +15,67 @@ import {
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { getConfig } from "./config.ts";
-import { isBatchLeader, toggleLeaderExpanded } from "./batch.ts";
-import { formatMcpToolName, isMcpToolName } from "./mcp-name.ts";
 import { fitLine } from "./fit-line.ts";
+import { formatMcpToolName, isMcpToolName, isReservedAgentTool } from "./mcp-name.ts";
+import {
+  beginNewTurn,
+  getTurnForComponent,
+  handleMinimalTurnClick,
+  isTurnLeader,
+  renderMinimalTurnCapsule,
+  resetAllTurns,
+  setMinimalTurnTheme,
+  upsertTurnTool,
+} from "./minimal-turn.ts";
+import { getActiveTui, setActiveTui } from "./welcome/index.ts";
+import type { TUI } from "@earendil-works/pi-tui";
 
 const MARK = Symbol.for("pi-ui.history.marked");
-const SEQ = Symbol.for("pi-ui.history.seq");
+const ORIGINAL = Symbol.for("pi-ui.history.original");
 const STORE_KEY = Symbol.for("pi-ui.history.registry");
+const EXPANDED_BUILT = Symbol.for("pi-ui.minimal.expanded-built");
+const AUTO_EXPANDED = Symbol.for("pi-ui.detailed.auto-expanded");
+const RENDER_VER = Symbol.for("pi-ui.render.ver");
+const RENDER_CACHE = Symbol.for("pi-ui.render.cache");
+const TOOL_ID_FALLBACK = Symbol.for("pi-ui.tool.fallback-id");
+
+interface RenderCacheEntry {
+  sig: string;
+  lines: string[];
+}
 
 interface Registry {
-  seq: number;
   theme?: Theme;
+  nextFallbackId: number;
 }
 
 function registry(): Registry {
   const globalAny = globalThis as Record<symbol, unknown>;
   const existing = globalAny[STORE_KEY];
   if (existing && typeof existing === "object") return existing as Registry;
-  const created: Registry = { seq: 0 };
+  const created: Registry = { nextFallbackId: 1 };
   globalAny[STORE_KEY] = created;
   return created;
 }
 
-function register(component: object): void {
-  const owner = component as Record<symbol, unknown>;
-  if (owner[SEQ] !== undefined) return;
-  const reg = registry();
-  reg.seq += 1;
-  owner[SEQ] = reg.seq;
-}
+type ToolLike = Record<symbol, unknown> & {
+  ui?: TUI;
+  toolName?: string;
+  toolCallId?: string;
+  args?: Record<string, unknown>;
+  result?: { isError?: boolean; details?: unknown; content?: unknown };
+  isPartial?: boolean;
+  expanded?: boolean;
+  outputPad?: number;
+  isStreaming?: boolean;
+  lastMessage?: { stopReason?: string };
+  setExpanded?: (v: boolean) => void;
+};
 
-function stripAnsi(text: string): string {
-  return text.replace(/\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, "");
-}
+/* ------------------------------------------------------------------ */
+/* Standard-mode one-line tool summary (click to expand / collapse)    */
+/* ------------------------------------------------------------------ */
 
-function markerLines(): string[] {
-  const reg = registry();
-  const collapsed = reg.seq - getConfig().historyKeep;
-  const text = `⋯ 已折叠更早的 ${collapsed} 条记录（/pi-ui history-keep 调整）`;
-  return [reg.theme ? reg.theme.fg("dim", text) : text];
-}
-
-
-/** One-line summary for a tool card in minimal density: a status mark, the
- *  tool name, and the primary argument. No box chrome, natural width. */
-/** Per-tool display name and colour so each module reads distinctly. */
 const TOOL_META: Record<string, { title: string; token: string }> = {
   bash: { title: "Bash", token: "warning" },
   edit: { title: "Edit", token: "success" },
@@ -66,8 +86,6 @@ const TOOL_META: Record<string, { title: string; token: string }> = {
   find: { title: "Find", token: "accent" },
 };
 
-/** Semantic single-glyph anchors (pi-tool-call-markers style): the glyph
- *  identifies the module without reading the tool name. Unmapped → `*`. */
 const TOOL_ANCHORS: Record<string, string> = {
   bash: "$",
   read: "●",
@@ -78,74 +96,9 @@ const TOOL_ANCHORS: Record<string, string> = {
   find: "○",
 };
 
-/** Keep the TAIL of the first line: for commands and paths the useful part
- *  (subcommand, file name) lives at the end. */
 function keepTail(text: string, max: number): string {
   const line = (text.split("\n", 1)[0] ?? "").trim();
   return line.length > max ? `…${line.slice(-max)}` : line;
-}
-
-/** Short result tail after `→`: first line of the result text. */
-function resultTail(result: unknown, max = 24): string | undefined {
-  const content = (result as { content?: Array<{ type?: string; text?: string }> } | undefined)
-    ?.content;
-  const text = Array.isArray(content)
-    ? content
-        .filter((block) => block?.type === "text" && typeof block.text === "string")
-        .map((block) => block.text ?? "")
-        .join(" ")
-        .trim()
-    : "";
-  if (!text) return undefined;
-  return keepTail(text, max);
-}
-
-function minimalToolLine(
-  tool: Record<string, unknown>,
-  theme: Theme | undefined,
-  width: number,
-): string {
-  const fg = (token: string, text: string) => {
-    if (!theme) return text;
-    try {
-      return theme.fg(token as never, text);
-    } catch {
-      return text;
-    }
-  };
-  const dim = (t: Theme | undefined, text: string) => fg("dim", text);
-  const rawName = String(tool.toolName ?? "?");
-  const result = tool.result as
-    | { isError?: boolean; content?: Array<{ type?: string; text?: string }> }
-    | undefined;
-  const running = result === undefined || result === null;
-  const isError = Boolean(result?.isError);
-  const args = (tool.args ?? {}) as Record<string, unknown>;
-  const summary = summarizeArgs(args);
-  const tail = running ? undefined : resultTail(result);
-  // Align with assistant text: both carry the same outputPad indent.
-  const pad = " ".repeat(Math.max(0, Math.floor(Number(tool.outputPad ?? 1)) || 0));
-
-  if ((getConfig().minimalStyle ?? "anchor") === "anchor") {
-    // `$ npm test → done` — semantic glyph identifies the module (no rail);
-    // low-contrast states: running=warning, error=red, done=dim.
-    const anchor = TOOL_ANCHORS[rawName] ?? "*";
-    const stateToken = isError ? "error" : running ? "warning" : "dim";
-    const line = `${fg(stateToken, `${anchor} ${summary}`)}`;
-    const tailPart = tail ? ` ${fg(isError ? "error" : "dim", `→ ${tail}`)}` : "";
-    return fitLine(`${pad}${line}${tailPart}`, Math.max(1, width));
-  }
-
-  // name style: `➔ Bash ✓ npm test — done`
-  const meta = TOOL_META[rawName];
-  const toolName = meta?.title ?? (isMcpToolName(rawName) ? formatMcpToolName(rawName) : rawName);
-  const custom = getConfig().colors?.tools ?? {};
-  const nameToken = custom[rawName] ?? custom["*"] ?? meta?.token ?? "muted";
-  const mark = running ? "⟳" : isError ? "✘" : "✓";
-  const markToken = isError ? "error" : running ? "muted" : "success";
-  const tailPart = tail ? ` ${dim(theme, `— ${tail}`)}` : "";
-  const line = `${fg(nameToken, `➔ ${toolName}`)} ${fg(markToken, mark)}${summary ? ` ${fg("dim", summary)}` : ""}${tailPart}`;
-  return fitLine(pad + line, Math.max(1, width));
 }
 
 function firstLine(text: string, max: number): string {
@@ -165,86 +118,285 @@ function summarizeArgs(args: Record<string, unknown>): string {
   return "";
 }
 
+function resultTail(result: unknown, max = 28): string | undefined {
+  const content = (result as { content?: Array<{ type?: string; text?: string }> } | undefined)
+    ?.content;
+  const text = Array.isArray(content)
+    ? content
+        .filter((block) => block?.type === "text" && typeof block.text === "string")
+        .map((block) => block.text ?? "")
+        .join(" ")
+        .trim()
+    : "";
+  if (!text) return undefined;
+  return keepTail(text, max);
+}
+
+export function standardToolLine(
+  tool: ToolLike,
+  theme: Theme | undefined,
+  width: number,
+): string {
+  const fg = (token: string, text: string) => {
+    if (!theme) return text;
+    try {
+      return theme.fg(token as never, text);
+    } catch {
+      return text;
+    }
+  };
+  const rawName = String(tool.toolName ?? "?");
+  const result = tool.result as
+    | { isError?: boolean; content?: Array<{ type?: string; text?: string }> }
+    | undefined;
+  const running = !result || Boolean(tool.isPartial);
+  const isError = !running && Boolean(result?.isError);
+  const args = (tool.args ?? {}) as Record<string, unknown>;
+  const summary = summarizeArgs(args);
+  const tail = running ? undefined : resultTail(result);
+  const pad = " ".repeat(Math.max(0, Math.floor(Number(tool.outputPad ?? 1)) || 0));
+
+  if (getConfig().minimalStyle === "anchor") {
+    const anchor = TOOL_ANCHORS[rawName] ?? "*";
+    const stateToken = isError ? "error" : running ? "warning" : "dim";
+    const line = fg(stateToken, `${anchor} ${summary}`);
+    const tailPart = tail ? ` ${fg(isError ? "error" : "dim", `→ ${tail}`)}` : "";
+    return fitLine(`${pad}${line}${tailPart}`, Math.max(1, width));
+  }
+
+  const meta = TOOL_META[rawName];
+  const toolName = meta?.title ?? (isMcpToolName(rawName) ? formatMcpToolName(rawName) : rawName);
+  const custom = getConfig().colors?.tools ?? {};
+  const nameToken = custom[rawName] ?? custom["*"] ?? meta?.token ?? "muted";
+  const mark = running ? "⟳" : isError ? "✘" : "✓";
+  const markToken = isError ? "error" : running ? "warning" : "success";
+  const tailPart = tail ? ` ${fg("dim", `— ${tail}`)}` : "";
+  const line = `${fg(nameToken, `➔ ${toolName}`)} ${fg(markToken, mark)}${summary ? ` ${fg("dim", summary)}` : ""}${tailPart}`;
+  return fitLine(pad + line, Math.max(1, width));
+}
+
+/* ------------------------------------------------------------------ */
+/* Prototype patches (unwrap [ORIGINAL] so /reload updates cleanly)    */
+/* ------------------------------------------------------------------ */
+
+function bumpVersion(component: ToolLike): void {
+  component[RENDER_VER] = ((component[RENDER_VER] as number | undefined) ?? 0) + 1;
+  component[RENDER_CACHE] = undefined;
+}
+
+function fallbackToolId(component: ToolLike): string {
+  const existing = component[TOOL_ID_FALLBACK];
+  if (typeof existing === "string") return existing;
+  const id = `tool-${registry().nextFallbackId++}`;
+  component[TOOL_ID_FALLBACK] = id;
+  return id;
+}
+
+function makeDetailRenderer(
+  tool: ToolLike,
+  originalUpdate: ((this: ToolLike, ...a: unknown[]) => unknown) | undefined,
+  originalRender: ((this: ToolLike, ...a: unknown[]) => string[]) | undefined,
+): (width: number) => string[] {
+  return (detailWidth: number): string[] => {
+    if (!originalRender) return [];
+    const prevExpanded = tool.expanded;
+    if (tool.expanded !== true || !tool[EXPANDED_BUILT]) {
+      tool.expanded = true;
+      tool[EXPANDED_BUILT] = true;
+      try {
+        originalUpdate?.call(tool);
+      } catch {
+        // display-only
+      }
+    }
+    try {
+      return originalRender.call(tool, detailWidth);
+    } finally {
+      if (prevExpanded !== undefined) tool.expanded = prevExpanded;
+    }
+  };
+}
+
+function syncMinimalTool(
+  tool: ToolLike,
+  originalUpdate: ((this: ToolLike, ...a: unknown[]) => unknown) | undefined,
+  originalRender: ((this: ToolLike, ...a: unknown[]) => string[]) | undefined,
+) {
+  const rawName = String(tool.toolName ?? "");
+  if (isReservedAgentTool(rawName)) return undefined;
+  const toolCallId = String(tool.toolCallId ?? fallbackToolId(tool));
+  return upsertTurnTool(
+    tool,
+    rawName,
+    toolCallId,
+    (tool.args ?? {}) as Record<string, unknown>,
+    tool.result,
+    Boolean(tool.isPartial),
+    makeDetailRenderer(tool, originalUpdate, originalRender),
+  );
+}
+
+function unwrap<T extends (...a: any[]) => any>(fn: unknown): T | undefined {
+  if (typeof fn !== "function") return undefined;
+  const wrapped = fn as T & { [MARK]?: boolean; [ORIGINAL]?: T };
+  return wrapped[MARK] && typeof wrapped[ORIGINAL] === "function" ? wrapped[ORIGINAL] : wrapped;
+}
+
 function installHistoryPatches(): void {
+  const toolProto = ToolExecutionComponent.prototype as unknown as Record<string, unknown>;
+  const originalToolUpdate = unwrap<(this: ToolLike, ...a: unknown[]) => unknown>(toolProto.updateDisplay);
+  const originalToolRender = unwrap<(this: ToolLike, ...a: unknown[]) => string[]>(toolProto.render);
+
   for (const cls of [ToolExecutionComponent, AssistantMessageComponent]) {
     const proto = cls.prototype as unknown as Record<string, unknown>;
 
-    const originalUpdate = proto.updateDisplay ?? proto.updateContent;
-    if (typeof originalUpdate === "function" && !(originalUpdate as { [MARK]?: boolean })[MARK]) {
-      const wrappedUpdate = function (this: object, ...args: unknown[]) {
-        register(this);
-        return (originalUpdate as (...a: unknown[]) => unknown).apply(this, args);
+    // 1. Update hooks: bump render cache version & sync minimal-turn tool state.
+    const updateProp = cls === AssistantMessageComponent ? "updateContent" : "updateDisplay";
+    const originalUpdate = unwrap<(this: ToolLike, ...a: unknown[]) => unknown>(proto[updateProp]);
+    if (originalUpdate) {
+      const wrappedUpdate = function (this: ToolLike, ...args: unknown[]) {
+        bumpVersion(this);
+        if (cls === ToolExecutionComponent) {
+          if (this.ui) setActiveTui(this.ui);
+          const density = getConfig().density;
+          if (density === "detailed" && this.expanded !== true) {
+            this.expanded = true;
+            this[AUTO_EXPANDED] = true;
+          } else if (density !== "detailed" && this[AUTO_EXPANDED]) {
+            this.expanded = false;
+            this[AUTO_EXPANDED] = false;
+          }
+          if (density === "minimal") {
+            syncMinimalTool(this, originalToolUpdate, originalToolRender);
+          }
+        }
+        return originalUpdate.apply(this, args);
       };
-      (wrappedUpdate as { [MARK]?: boolean })[MARK] = true;
-      if (cls === AssistantMessageComponent) {
-        proto.updateContent = wrappedUpdate;
-      } else {
-        proto.updateDisplay = wrappedUpdate;
-      }
+      (wrappedUpdate as { [MARK]?: boolean; [ORIGINAL]?: unknown })[MARK] = true;
+      (wrappedUpdate as { [MARK]?: boolean; [ORIGINAL]?: unknown })[ORIGINAL] = originalUpdate;
+      proto[updateProp] = wrappedUpdate;
     }
 
-    const originalRender = proto.render;
-    if (typeof originalRender === "function" && !(originalRender as { [MARK]?: boolean })[MARK]) {
-      const wrappedRender = function (this: Record<symbol, unknown>, ...args: unknown[]) {
-        const isTool = cls === ToolExecutionComponent;
-        register(this);
-        const density = getConfig().density;
-        const keep = getConfig().historyKeep;
-
-        // history-keep window: same for every density, marker on the
-        // newest collapsed item, exactly as the user configured it.
-        const seq = this[SEQ];
-        if (keep > 0 && typeof seq === "number" && seq <= registry().seq - keep) {
-          const next = seq + 1;
-          return next <= registry().seq - keep ? [] : markerLines();
-        }
-
-        // Minimal density replaces every tool/MCP card with a clean
-        // single-line summary (no box chrome): `➔ Bash ✓ 3.44s · npm test`.
-        // Assistant text always renders in full. Native ctrl+o expand
-        // bypasses the compaction. Batch panels stay intact — they are
-        // already compact summaries and take click-to-expand instead.
-        if (density === "minimal" && isTool) {
-          const self = this as { expanded?: boolean; toolCallId?: string };
-          if (self.expanded === true || isBatchLeader(self.toolCallId)) {
-            return (originalRender as (...a: unknown[]) => unknown).apply(this, args);
-          }
-          const width = (args[0] as number) ?? 120;
-          return [minimalToolLine(this, registry().theme, width)];
-        }
-        return (originalRender as (...a: unknown[]) => unknown).apply(this, args);
+    // 2. Invalidate hook: clear cached lines when Pi invalidates the component.
+    const originalInvalidate = unwrap<(this: ToolLike, ...a: unknown[]) => unknown>(proto.invalidate);
+    if (originalInvalidate) {
+      const wrappedInvalidate = function (this: ToolLike, ...args: unknown[]) {
+        bumpVersion(this);
+        return originalInvalidate.apply(this, args);
       };
-      (wrappedRender as { [MARK]?: boolean })[MARK] = true;
+      (wrappedInvalidate as { [MARK]?: boolean; [ORIGINAL]?: unknown })[MARK] = true;
+      (wrappedInvalidate as { [MARK]?: boolean; [ORIGINAL]?: unknown })[ORIGINAL] = originalInvalidate;
+      proto.invalidate = wrappedInvalidate;
+    }
+
+    // 3. Render hook: minimal Turn Capsule / standard 1-line tool / O(1) cache.
+    const originalRender = unwrap<(this: ToolLike, ...a: unknown[]) => string[]>(proto.render);
+    if (originalRender) {
+      const wrappedRender = function (this: ToolLike, ...args: unknown[]) {
+        const isTool = cls === ToolExecutionComponent;
+        const config = getConfig();
+        const width = typeof args[0] === "number" ? args[0] : 120;
+
+        // If switching out of detailed mode, release auto-expanded flag.
+        if (isTool && config.density !== "detailed" && this[AUTO_EXPANDED]) {
+          this.expanded = false;
+          this[AUTO_EXPANDED] = false;
+        }
+
+        // Minimal mode (Option B2): aggregate tools into the Turn Capsule.
+        if (config.density === "minimal" && isTool) {
+          const rawName = String(this.toolName ?? "");
+          if (!isReservedAgentTool(rawName)) {
+            const turn =
+              getTurnForComponent(this) ??
+              syncMinimalTool(this, originalToolUpdate, originalToolRender);
+            if (turn) {
+              if (isTurnLeader(this)) {
+                const pad = typeof this.outputPad === "number" ? this.outputPad : 1;
+                return renderMinimalTurnCapsule(turn, registry().theme, width, pad);
+              }
+              return [];
+            }
+          }
+        }
+
+        // Standard mode: 1 clean line per tool when collapsed; click expands to full box.
+        if (config.density === "standard" && isTool && this.expanded !== true) {
+          const rawName = String(this.toolName ?? "");
+          if (!isReservedAgentTool(rawName)) {
+            const isSettledTool = !this.isPartial && Boolean(this.result);
+            if (isSettledTool) {
+              const ver = (this[RENDER_VER] as number | undefined) ?? 0;
+              const sig = `std|${width}|${config.minimalStyle}|${this.outputPad ?? 1}|${ver}`;
+              const cached = this[RENDER_CACHE] as RenderCacheEntry | undefined;
+              if (cached && cached.sig === sig) return cached.lines;
+              const lines = [standardToolLine(this, registry().theme, width)];
+              this[RENDER_CACHE] = { sig, lines } satisfies RenderCacheEntry;
+              return lines;
+            }
+            return [standardToolLine(this, registry().theme, width)];
+          }
+        }
+
+        // Settled-component O(1) render cache (zero allocations per keystroke).
+        const isSettledTool = isTool && !this.isPartial && Boolean(this.result);
+        const isSettledAssistant =
+          !isTool &&
+          !this.isStreaming &&
+          this.lastMessage?.stopReason !== undefined &&
+          this.lastMessage?.stopReason !== "pending";
+
+        if (isSettledTool || isSettledAssistant) {
+          const turnVer =
+            !isTool && config.density === "minimal" ? (getTurnForComponent(this)?.version ?? 0) : 0;
+          const ver = (this[RENDER_VER] as number | undefined) ?? 0;
+          const sig = `${width}|${config.density}|${this.expanded ? 1 : 0}|${this.outputPad ?? 1}|${ver}|${turnVer}`;
+          const cached = this[RENDER_CACHE] as RenderCacheEntry | undefined;
+          if (cached && cached.sig === sig) {
+            return cached.lines;
+          }
+          const lines = originalRender.apply(this, args);
+          this[RENDER_CACHE] = { sig, lines } satisfies RenderCacheEntry;
+          return lines;
+        }
+
+        return originalRender.apply(this, args);
+      };
+      (wrappedRender as { [MARK]?: boolean; [ORIGINAL]?: unknown })[MARK] = true;
+      (wrappedRender as { [MARK]?: boolean; [ORIGINAL]?: unknown })[ORIGINAL] = originalRender;
       proto.render = wrappedRender;
     }
 
-    // Click-to-expand: the wrapper render above replaces the whole subtree
-    // (native MouseRegion rows disappear), so expansion must be handled at
-    // the top-level handleMouse instead.
+    // 4. Mouse hook for ToolExecutionComponent (minimal Turn Capsule & standard 1-line expand).
     if (cls === ToolExecutionComponent) {
-      const originalMouse = proto.handleMouse;
-      if (typeof originalMouse === "function") {
+      const originalMouse = unwrap<(this: ToolLike, event: { type?: string; button?: string; y?: number }) => unknown>(proto.handleMouse);
+      if (originalMouse) {
         const wrappedMouse = function (
-          this: { toolCallId?: string; expanded?: boolean; setExpanded?: (v: boolean) => void },
-          event: { type?: string; button?: string },
+          this: ToolLike,
+          event: { type?: string; button?: string; y?: number },
         ) {
-          const isClick = event?.type === "click" && (event.button === undefined || event.button === "left");
+          const isClick =
+            event?.type === "click" && (event.button === undefined || event.button === "left");
           if (isClick) {
-            // Batch panel header: toggle per-leader expansion.
-            if (isBatchLeader(this.toolCallId)) {
-              toggleLeaderExpanded(this.toolCallId as string);
-              return { handled: true };
+            const density = getConfig().density;
+            if (density === "minimal" && isTurnLeader(this)) {
+              const turn = getTurnForComponent(this);
+              if (turn) {
+                return handleMinimalTurnClick(turn, event.y) ? { handled: true } : undefined;
+              }
             }
-            // Minimal single-line card: first click expands to the full
-            // native box; collapsing stays native (MouseRegion comes back).
-            if (getConfig().density === "minimal" && this.expanded !== true) {
-              this.setExpanded?.(true);
-              return { handled: true };
+            if (density === "standard" && !isReservedAgentTool(String(this.toolName ?? ""))) {
+              if (this.expanded !== true) {
+                this[AUTO_EXPANDED] = false;
+                this.setExpanded?.(true);
+                return { handled: true };
+              }
             }
           }
-          return (originalMouse as (...a: unknown[]) => unknown).apply(this, [event]);
+          return originalMouse.apply(this, [event]);
         };
-        (wrappedMouse as { [MARK]?: boolean })[MARK] = true;
+        (wrappedMouse as { [MARK]?: boolean; [ORIGINAL]?: unknown })[MARK] = true;
+        (wrappedMouse as { [MARK]?: boolean; [ORIGINAL]?: unknown })[ORIGINAL] = originalMouse;
         proto.handleMouse = wrappedMouse;
       }
     }
@@ -258,9 +410,79 @@ interface HistoryEventsApi {
 export function installHistory(pi: HistoryEventsApi): void {
   installHistoryPatches();
   pi.on("session_start", (_event: unknown, ctx: unknown) => {
-    // The sequence counter must NEVER reset: Pi rebuilds the chat (and
-    // re-registers components 1..N) BEFORE session_start fires, so a reset
-    // here would strand old components above the collapse window forever.
-    registry().theme = (ctx as { ui?: { theme?: Theme } } | undefined)?.ui?.theme;
+    const theme = (ctx as { ui?: { theme?: Theme } } | undefined)?.ui?.theme;
+    registry().theme = theme;
+    setMinimalTurnTheme(theme);
   });
+}
+
+/**
+ * Walk the live TUI tree in document order and rebuild every user / assistant /
+ * tool component under the current density & layout config, then force a full
+ * repaint. Makes `/pi-ui minimal|standard|detailed|layout` take effect instantly
+ * without needing `/reload` or restarting Pi.
+ */
+export function refreshAllComponents(): void {
+  const tui = getActiveTui();
+  if (!tui) return;
+
+  resetAllTurns();
+  const visited = new Set<object>();
+
+  const walk = (node: unknown, depth: number): void => {
+    if (!node || typeof node !== "object" || depth > 16) return;
+    if (visited.has(node)) return;
+    visited.add(node);
+
+    const candidate = node as {
+      constructor?: { name?: string };
+      children?: unknown[];
+      layoutRoot?: unknown;
+      implicitScrollView?: unknown;
+      child?: unknown;
+      content?: unknown;
+      lastMessage?: unknown;
+      toolName?: unknown;
+      updateDisplay?: () => void;
+      invalidate?: () => void;
+    };
+    const ctorName = candidate.constructor?.name;
+
+    if (ctorName === "UserMessageComponent") {
+      beginNewTurn();
+      try {
+        candidate.invalidate?.();
+      } catch {}
+      return;
+    }
+
+    if (ctorName === "AssistantMessageComponent" && candidate.lastMessage) {
+      try {
+        candidate.invalidate?.();
+      } catch {}
+      return;
+    }
+
+    if (ctorName === "ToolExecutionComponent" && typeof candidate.toolName === "string") {
+      try {
+        candidate.updateDisplay?.();
+      } catch {}
+      return;
+    }
+
+    if (candidate.layoutRoot) walk(candidate.layoutRoot, depth + 1);
+    if (candidate.implicitScrollView) walk(candidate.implicitScrollView, depth + 1);
+    if (candidate.child) walk(candidate.child, depth + 1);
+    if (candidate.content && typeof candidate.content === "object" && !Array.isArray(candidate.content)) {
+      walk(candidate.content, depth + 1);
+    }
+    if (Array.isArray(candidate.children)) {
+      for (const child of candidate.children) {
+        walk(child, depth + 1);
+      }
+    }
+  };
+
+  walk(tui, 0);
+  tui.requestRender(true);
 }
