@@ -313,7 +313,7 @@ function installHistoryPatches(): void {
             if (turn) {
               if (isTurnLeader(this)) {
                 const pad = typeof this.outputPad === "number" ? this.outputPad : 1;
-                return renderMinimalTurnCapsule(turn, registry().theme, width, pad);
+                return ["", ...renderMinimalTurnCapsule(turn, registry().theme, width, pad)];
               }
               return [];
             }
@@ -382,7 +382,10 @@ function installHistoryPatches(): void {
             if (density === "minimal" && isTurnLeader(this)) {
               const turn = getTurnForComponent(this);
               if (turn) {
-                return handleMinimalTurnClick(turn, event.y) ? { handled: true } : undefined;
+                // Account for the 1-row leading spacer prepended in render().
+                const row = typeof event.y === "number" ? event.y - 1 : 0;
+                if (row < 0) return undefined;
+                return handleMinimalTurnClick(turn, row) ? { handled: true } : undefined;
               }
             }
             if (density === "standard" && !isReservedAgentTool(String(this.toolName ?? ""))) {

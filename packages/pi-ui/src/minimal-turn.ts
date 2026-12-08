@@ -64,16 +64,23 @@ interface TurnStore {
   nextId: number;
   activeTurn?: MinimalTurn;
   turnByComponent: WeakMap<object, MinimalTurn>;
+  /** Assistant components that already emitted visible text and sealed their phase. */
+  closedAfterComponent: WeakSet<object>;
   theme?: Theme;
 }
 
 function store(): TurnStore {
   const globalAny = globalThis as Record<symbol, unknown>;
   const existing = globalAny[STORE_KEY];
-  if (existing && typeof existing === "object") return existing as TurnStore;
+  if (existing && typeof existing === "object") {
+    const s = existing as TurnStore;
+    if (!s.closedAfterComponent) s.closedAfterComponent = new WeakSet();
+    return s;
+  }
   const created: TurnStore = {
     nextId: 1,
     turnByComponent: new WeakMap(),
+    closedAfterComponent: new WeakSet(),
   };
   globalAny[STORE_KEY] = created;
   return created;
@@ -127,6 +134,19 @@ export function resetAllTurns(): void {
   const s = store();
   s.activeTurn = undefined;
   s.turnByComponent = new WeakMap();
+  s.closedAfterComponent = new WeakSet();
+}
+
+/**
+ * Seal the current minimal phase once an AssistantMessageComponent emits
+ * visible text, so any subsequent tool calls or thinking start a fresh capsule
+ * below the reply in exact chronological order. Idempotent per component.
+ */
+export function closePhaseAfterComponent(component: object): void {
+  const s = store();
+  if (s.closedAfterComponent.has(component)) return;
+  s.closedAfterComponent.add(component);
+  beginNewTurn();
 }
 
 export function setMinimalTurnTheme(theme: Theme | undefined): void {

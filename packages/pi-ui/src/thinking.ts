@@ -12,6 +12,7 @@ import { getConfig } from "./config.ts";
 import {
   beginNewTurn,
   bindComponentToTurn,
+  closePhaseAfterComponent,
   handleMinimalTurnClick,
   isTurnLeader,
   renderMinimalTurnCapsule,
@@ -320,7 +321,97 @@ function postProcess(host: Host, message: AssistantLike): void {
   const density = getConfig().density;
   if (density === "detailed") return;
 
+  const hasVisibleText = Boolean(
+    message.content?.some((block) => block.type === "text" && Boolean(block.text?.trim())),
+  );
   const runs = thinkingRuns(host, message);
+
+  // Minimal mode (Option B2, per-phase): fuse contiguous thinking + tools into
+  // a single capsule, and split into a fresh capsule whenever visible text is
+  // emitted so active thinking/working always stays below the latest reply.
+  if (density === "minimal") {
+    if (runs.length > 0) {
+      const regions = host.contentContainer.children.filter(isRegionLike);
+      const lastRunIndex = runs.length - 1;
+      const hasFollowUp = (endIndex: number): boolean => {
+        const content = message.content ?? [];
+        return content.slice(endIndex + 1).some(
+          (block) =>
+            (block.type === "text" && Boolean(block.text?.trim())) ||
+            block.type === "toolCall",
+        );
+      };
+      const turn = bindComponentToTurn(host, true);
+      const leader = isTurnLeader(host);
+      let capsulePlaced = false;
+      const toRemove = new Set<Component>();
+
+      for (let i = 0; i < runs.length && i < regions.length; i++) {
+        const run = runs[i];
+        if (!run) continue;
+        const region = regions[i];
+        if (!region) continue;
+        const index = host.contentContainer.children.indexOf(region);
+        if (index < 0) continue;
+
+        const streamingFallback =
+          Boolean(host.isStreaming) &&
+          !isSettled(message) &&
+          i === lastRunIndex &&
+          !hasFollowUp(run.endIndex);
+        const runActive =
+          i === lastRunIndex &&
+          Boolean((active && active.timestamp === message.timestamp) || streamingFallback);
+        if (streamingFallback) {
+          lastDeltaAt = Date.now();
+          ensureTicker();
+        }
+        const doneDuration = durations.get(message.timestamp ?? -1)?.get(run.startIndex);
+        const runKey = `${message.timestamp ?? 0}:${run.startIndex}`;
+        updateTurnThinking(turn, runKey, run.text, runActive, doneDuration);
+
+        if (leader && !capsulePlaced) {
+          capsulePlaced = true;
+          host.contentContainer.children[index] = {
+            render(width: number): string[] {
+              return renderMinimalTurnCapsule(turn, activeTheme, width, host.outputPad);
+            },
+            invalidate() {},
+            handleMouse(event: { type?: string; button?: string; y?: number }): { handled: boolean } | undefined {
+              if (event.type !== "click" || (event.button !== undefined && event.button !== "left")) {
+                return undefined;
+              }
+              return handleMinimalTurnClick(turn, event.y) ? { handled: true } : undefined;
+            },
+          };
+        } else {
+          // Remove hidden thinking region and its trailing Spacer(1) so empty
+          // intermediate assistant messages don't leave stacked blank lines.
+          toRemove.add(region);
+          const next = host.contentContainer.children[index + 1];
+          if (next && isSpacerLike(next)) toRemove.add(next);
+        }
+      }
+
+      if (toRemove.size > 0) {
+        host.contentContainer.children = host.contentContainer.children.filter(
+          (child) => !toRemove.has(child),
+        );
+        // If only leading/trailing Spacers remain (no visible text or capsule),
+        // collapse the whole container to zero lines.
+        const hasVisible = host.contentContainer.children.some((child) => !isSpacerLike(child));
+        if (!hasVisible) {
+          host.contentContainer.children = [];
+        }
+      }
+    }
+
+    if (hasVisibleText) {
+      closePhaseAfterComponent(host);
+    }
+    return;
+  }
+
   if (runs.length === 0) return;
   const regions = host.contentContainer.children.filter(isRegionLike);
   const lastRunIndex = runs.length - 1;
@@ -332,75 +423,6 @@ function postProcess(host: Host, message: AssistantLike): void {
         block.type === "toolCall",
     );
   };
-
-  // Minimal mode (Option B2): fuse all thinking runs + tools of this turn into
-  // a single live Turn Capsule rendered by the turn's leader component.
-  if (density === "minimal") {
-    const turn = bindComponentToTurn(host, true);
-    const leader = isTurnLeader(host);
-    let capsulePlaced = false;
-    const toRemove = new Set<Component>();
-
-    for (let i = 0; i < runs.length && i < regions.length; i++) {
-      const run = runs[i];
-      if (!run) continue;
-      const region = regions[i];
-      if (!region) continue;
-      const index = host.contentContainer.children.indexOf(region);
-      if (index < 0) continue;
-
-      const streamingFallback =
-        Boolean(host.isStreaming) &&
-        !isSettled(message) &&
-        i === lastRunIndex &&
-        !hasFollowUp(run.endIndex);
-      const runActive =
-        i === lastRunIndex &&
-        Boolean((active && active.timestamp === message.timestamp) || streamingFallback);
-      if (streamingFallback) {
-        lastDeltaAt = Date.now();
-        ensureTicker();
-      }
-      const doneDuration = durations.get(message.timestamp ?? -1)?.get(run.startIndex);
-      const runKey = `${message.timestamp ?? 0}:${run.startIndex}`;
-      updateTurnThinking(turn, runKey, run.text, runActive, doneDuration);
-
-      if (leader && !capsulePlaced) {
-        capsulePlaced = true;
-        host.contentContainer.children[index] = {
-          render(width: number): string[] {
-            return renderMinimalTurnCapsule(turn, activeTheme, width, host.outputPad);
-          },
-          invalidate() {},
-          handleMouse(event: { type?: string; button?: string; y?: number }): { handled: boolean } | undefined {
-            if (event.type !== "click" || (event.button !== undefined && event.button !== "left")) {
-              return undefined;
-            }
-            return handleMinimalTurnClick(turn, event.y) ? { handled: true } : undefined;
-          },
-        };
-      } else {
-        // Remove hidden thinking region and its trailing Spacer(1) so empty
-        // intermediate assistant messages don't leave stacked blank lines.
-        toRemove.add(region);
-        const next = host.contentContainer.children[index + 1];
-        if (next && isSpacerLike(next)) toRemove.add(next);
-      }
-    }
-
-    if (toRemove.size > 0) {
-      host.contentContainer.children = host.contentContainer.children.filter(
-        (child) => !toRemove.has(child),
-      );
-      // If only leading/trailing Spacers remain (no visible text or capsule),
-      // collapse the whole container to zero lines.
-      const hasVisible = host.contentContainer.children.some((child) => !isSpacerLike(child));
-      if (!hasVisible) {
-        host.contentContainer.children = [];
-      }
-    }
-    return;
-  }
 
   for (let i = 0; i < runs.length && i < regions.length; i++) {
     const run = runs[i];
