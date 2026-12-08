@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import type { PiFrameConfig, SegmentId } from "./config.ts";
+import type { FrameStyle, SegmentId } from "./config.ts";
+import { getFrameSkin, type FrameMetricsSnapshot } from "./skins/index.ts";
 
 /* ------------------------------------------------------------------ */
 /* Structural types — keep pi-frame decoupled from host version bumps. */
@@ -20,6 +21,7 @@ interface EntryShape {
 }
 
 export interface FooterCtx {
+	cwd?: string;
 	model?: { id?: string; provider?: string } | null;
 	sessionManager: {
 		getEntries(): EntryShape[];
@@ -29,6 +31,7 @@ export interface FooterCtx {
 		| { tokens: number | null; contextWindow: number; percent: number | null }
 		| undefined;
 	getThinkingLevel(): string;
+	getMcpCount?: () => number;
 }
 
 export interface FooterData {
@@ -71,11 +74,6 @@ function fmtCount(value: number | null | undefined): string {
 	return `${Math.round(n / 1_000_000)}M`;
 }
 
-function fmtK(n: number): string {
-	return fmtCount(n);
-}
-
-/** pi-harness stress colors: green while comfortable, amber past 70, red past 90. */
 function shortHome(p: string): string {
 	const home = homedir();
 	return p === home || p.startsWith(home + "/") ? "~" + p.slice(home.length) : p;
@@ -141,6 +139,10 @@ function tokenStats(ctx: FooterCtx): Stats {
 
 let pluginCount: number | null = null;
 
+export function invalidatePluginCount(): void {
+	pluginCount = null;
+}
+
 function pluginTotal(): number | null {
 	if (pluginCount !== null) return pluginCount;
 	try {
@@ -167,7 +169,7 @@ function pluginTotal(): number | null {
  * bounded by before_agent_start → agent_settled (NOT agent_start/end,
  * which re-fire for every internal LLM request and would reset the clock
  * on each tool call). Event collectors live in index.ts; the footer only
- * formats. Ticking is driven by index.ts (250ms interval while running).
+ * formats. Ticking is driven by index.ts (1000ms interval while running).
  */
 export interface TurnLive {
 	/** Whole-turn start instant (before_agent_start), undefined when idle-since-boot. */
@@ -292,7 +294,7 @@ export function statsPanel(fg: FgFn): string {
 function segmentText(id: SegmentId, ctx: FooterCtx, footerData: FooterData, fg: FgFn): string | null {
 	switch (id) {
 		case "cwd":
-			return tint(fg, "accent", shortHome(process.cwd()));
+			return tint(fg, "accent", shortHome(ctx.cwd || process.cwd()));
 		case "git": {
 			const branch = footerData.getGitBranch();
 			if (!branch || branch === "detached") return null;
@@ -330,7 +332,7 @@ function segmentText(id: SegmentId, ctx: FooterCtx, footerData: FooterData, fg: 
 		case "tokens": {
 			const { input, output } = tokenStats(ctx);
 			if (input === 0 && output === 0) return null;
-			return tint(fg, "dim", `↑${fmtK(input)} ↓${fmtK(output)}`);
+			return tint(fg, "dim", `↑${fmtCount(input)} ↓${fmtCount(output)}`);
 		}
 		case "cost": {
 			const { cost } = tokenStats(ctx);
@@ -351,7 +353,7 @@ function segmentText(id: SegmentId, ctx: FooterCtx, footerData: FooterData, fg: 
 			return `${icon}${value} ${bar}${size}`;
 		}
 		case "mcp": {
-			const count = footerData.getAvailableProviderCount();
+			const count = ctx.getMcpCount ? ctx.getMcpCount() : 0;
 			if (!count) return null;
 			return tint(fg, "dim", `mcp ${count}`);
 		}
@@ -368,31 +370,40 @@ function segmentText(id: SegmentId, ctx: FooterCtx, footerData: FooterData, fg: 
 /** Join segments into one line; every "spacer" absorbs an equal share of leftover width. */
 function renderRow(ids: SegmentId[], width: number, texts: (string | null)[]): string {
 	const sep = "  ";
-	const parts: string[] = [];
-	for (const text of texts) {
-		if (text !== null) parts.push(text);
+	// Walk ids once to compute exact content width (only counting `sep` between
+	// directly adjacent non-null text segments, NOT across spacers).
+	let contentWidth = 0;
+	let hasAnyText = false;
+	let spacers = 0;
+	let textIndex = 0;
+	let pendingSep = false;
+	for (const id of ids) {
+		if (id === "spacer") {
+			spacers += 1;
+			pendingSep = false;
+		} else {
+			const text = texts[textIndex++];
+			if (text) {
+				if (pendingSep) contentWidth += sep.length;
+				contentWidth += visibleWidth(text);
+				hasAnyText = true;
+				pendingSep = true;
+			}
+		}
 	}
-	if (parts.length === 0) return "";
+	if (!hasAnyText) return "";
 
-	const spacers = ids.filter((id) => id === "spacer").length;
+	if (spacers === 0) {
+		return texts.filter((t): t is string => Boolean(t)).join(sep);
+	}
 
-	if (spacers === 0) return parts.join(sep);
-
-	const contentWidth =
-		parts.reduce((n, p) => n + visibleWidth(p), 0) + sep.length * (parts.length - 1);
 	const free = Math.max(0, width - contentWidth);
 	const share = Math.floor(free / spacers);
 	let extra = free - share * spacers;
 
-	// A spacer directly after the first segment must not erase the separator
-	// before it; spacers replace the separator role only when adjacent to one.
-
-	// Interleave spacers back at their configured positions. The separator
-	// only applies between directly adjacent text segments — a spacer already
-	// provides the gap on its own.
 	const out: string[] = [];
-	let textIndex = 0;
-	let pendingSep = false;
+	textIndex = 0;
+	pendingSep = false;
 	for (const id of ids) {
 		if (id === "spacer") {
 			out.push(" ".repeat(share + (extra-- > 0 ? 1 : 0)));
@@ -418,13 +429,54 @@ function dropsWhenNarrow(id: SegmentId): boolean {
 	return id === "mcp" || id === "plugins";
 }
 
+/** Build a shared metrics snapshot consumed by both Editor skins and Footer skins. */
+export function buildMetricsSnapshot(
+	ctx: FooterCtx,
+	footerData: FooterData | undefined,
+): FrameMetricsSnapshot {
+	const t = turnLive;
+	const running = t.startedAt !== undefined && t.settledMs === undefined;
+	const elapsedSec = running && t.startedAt !== undefined
+		? Math.max(1, Math.round((Date.now() - t.startedAt) / 1000))
+		: t.settledMs !== undefined
+			? Math.max(1, Math.round(t.settledMs / 1000))
+			: 0;
+	const stats = tokenStats(ctx);
+	const rawBranch = footerData?.getGitBranch() ?? null;
+	return {
+		cwd: shortHome(ctx.cwd || process.cwd()),
+		branch: rawBranch && rawBranch !== "detached" ? rawBranch : null,
+		title: ctx.sessionManager.getSessionName(),
+		model: ctx.model?.id,
+		thinking: ctx.getThinkingLevel(),
+		inputTokens: stats.input,
+		outputTokens: stats.output,
+		cost: stats.cost,
+		context: ctx.getContextUsage(),
+		mcpCount: ctx.getMcpCount ? ctx.getMcpCount() : 0,
+		pluginCount: pluginTotal() ?? 0,
+		turn: {
+			running,
+			elapsedSec,
+			tokens: t.outputTokens + t.liveTokens,
+			ttftSec: t.ttftLastMs !== undefined ? (t.ttftLastMs / 1000).toFixed(1) : undefined,
+			tps: liveTps(t),
+		},
+	};
+}
+
 export function renderFooterRows(
 	rows: SegmentId[][],
 	width: number,
 	ctx: FooterCtx,
 	footerData: FooterData,
 	fg: FgFn,
+	style?: FrameStyle,
 ): string[] {
+	if (style) {
+		const metrics = buildMetricsSnapshot(ctx, footerData);
+		return getFrameSkin(style).renderFooter(rows, width, metrics, fg);
+	}
 	const narrow = width < 90;
 	return rows
 		.map((row) => {

@@ -4,21 +4,19 @@ Pi coding agent 的输入框与底部状态栏美化包。
 
 ## 能力
 
-### 圆角闭合输入框
+### 双皮肤解耦架构（`/frame style rail | dock`）
 
-Pi 原生输入框只有上下两条横线（无侧边）。pi-frame 替换为完整闭合的圆角边框：
+输入框与底部状态栏已解耦为独立皮肤模块（`src/skins/`），可通过命令原地实时切换：
 
-```
-╭──────────────────────────────────────────╮
-│ 你的输入内容……                            │
-╰──────────────────────────────────────────╯
-```
+- **`rail`（默认 · 左光轨极简输入台）**：无 4 边外框，左侧 1 列强调色光轨 `┃`（空闲青色 / 运行暮紫）+ 深暗表面底色 + 上下 0.5 行半高块留白（`╻▄` / `╹▀`），与 `pi-ui` 的右侧 G3 气泡形成镜像对称美学；底部配单行微底色药丸状态条。
+- **`dock`（一体化极光悬浮底座）**：24-bit 靛蓝→暮紫极光渐变圆角闭合框（运行中流光脉冲），顶框嵌工作目录/分支（或 Working 实时统计）+ 模型/思考等级，底框直接融合 `▰▱` 上下文进度条、Token/费用与 MCP/插件数，总高压缩至 4 行。
 
-- 继承官方 `CustomEditor`，保留全部应用快捷键、Escape 中止、粘贴图片、IME 光标定位
-- 顶边框右侧显示当前模型 id（左侧 Working 状态不受影响）：`── ✻ Working… ────── gpt-5.6-sol ──╮`
-- `/` 自动补全下拉展开时，底边框自动移到列表下方，整个菜单收进框内（含分页计数）
-- 滚动指示（`↑ N more` / `↓ N more`）在圆角边框上原样保留
-- 任意宽度下每行精确对齐（有渲染宽度断言的预览脚本）
+### 图片拖入 / 粘贴混合预览（行内原子芯片 + 框内横向缩略图托盘，`/frame image on | off`）
+
+- 拖入或粘贴本地图片路径（支持空格转义、引号、`file://` 与一次多图）时，自动复用 `pi-tui` 原生原子粘贴标记 `[paste #N]`，行内渲染为等宽紫色芯片 `[◈ Img #1]`：
+  - 支持在句子中自然图文混排（如「把 `[◈ Img #1]` 改成 `[◈ Img #2]` 的配色」），提交时原地还原真实路径；
+  - 左右方向键整块跳过、一次 Backspace 整块删除，硬件光标位置 100% 精确。
+- 输入框内部上方同步渲染**横向并排缩略图卡片托盘**（下方以细分割线 `────` 与输入区隔开）：在支持 Kitty 图形协议的终端中利用 `C=1` 直接并排绘制 `6×2` 真图缩略图 + 文件名/分辨率/体积（不支持图形协议时自动降级为紧凑芯片栏）；删除行内芯片时托盘卡片同步消失。
 
 ### 模块化双行 footer
 
@@ -29,9 +27,9 @@ Pi 原生输入框只有上下两条横线（无侧边）。pi-frame 替换为�
 ↑12.4k ↓3.2k  $0.42  ctx 34% (68.0k/200k)                mcp 8  plugins 12
 ```
 
-可用模块：`cwd` `git` `title` `turn` `model` `thinking` `tokens` `cost` `context` `mcp` `plugins` `spacer`（弹性空隙，平分剩余宽度，多个可放）。`context` 的展示为 `68k/200k (34%) ●●●······`——10 格点状进度条，随用量绿→黄→红，无任何边框装饰。
+可用模块：`cwd` `git` `title` `turn` `model` `thinking` `tokens` `cost` `context` `mcp` `plugins` `spacer`（弹性空隙，平分剩余宽度，多个可放）。`context` 的展示为 `◔ 34% ███░░░░░ 68k/200k`——8 格方块进度条，随用量绿→黄（≥70%）→红（≥90%）。
 
-`turn` 是整轮统计（默认第一行右侧）：`⏱ 4.2s · TTFT 1.8s · 42 tok/s`。边界为 `before_agent_start → agent_settled`（一条消息发出到任务完成，**不随工具调用重置**——pi 的 `agent_start/end` 每次内部 LLM 请求都会重发，不能用作整轮时钟）。运行中每 250ms 跳动，TTFT 跟随最近一次流式请求，TPS 按已完成步累计（usage 在每步流结束时上报）；完成定格，下一轮开始清零。窄终端（<90 列）先隐藏 `mcp`/`plugins`，计量段永不丢。
+`turn` 是整轮统计（默认第一行右侧）：`TTFT 1.8s · 42 tok/s`。边界为 `before_agent_start → agent_settled`（一条消息发出到任务完成，**不随工具调用重置**——pi 的 `agent_start/end` 每次内部 LLM 请求都会重发，不能用作整轮时钟）。运行中每秒刷新，TTFT 跟随最近一次流式请求，TPS 按已完成步累计（usage 在每步流结束时上报）；完成定格，下一轮开始清零。窄终端（<90 列）先隐藏 `mcp`/`plugins`，计量段永不丢。
 
 - token/成本统计带缓存：会话是 append-only，按（条目数 + 末条目引用）判定，未变化时 O(1)
 - 上下文用量 ≥80% 时自动变红
@@ -43,24 +41,26 @@ Pi 原生输入框只有上下两条横线（无侧边）。pi-frame 替换为�
 
 ```json
 {
-  "editor": { "frame": true, "paddingX": 0 },
+  "editor": { "frame": true, "style": "rail", "imagePreview": true, "paddingX": 0 },
   "footer": {
     "enabled": true,
     "rows": [
-      ["cwd", "git", "title", "spacer", "thinking"],
+      ["cwd", "git", "title", "spacer", "turn", "thinking"],
       ["tokens", "cost", "context", "spacer", "mcp", "plugins"]
     ]
   }
 }
 ```
 
-## 命令
+## 命令（支持 `/frame ` 空格补全提示）
 
 - `/frame` — 查看当前状态
+- `/frame style rail|dock` — 实时切换皮肤（左光轨极简输入台 / 一体化极光悬浮底座）
+- `/frame image on|off` — 开关图片行内芯片 + 顶部缩略图预览
 - `/frame stats` — 轮次统计面板（本轮 + 会话累计：轮/步/总耗时/模型耗时/工具耗时/TTFT 均值/TPS/累计输出 tokens）
 - `/frame reload` — 重读配置文件
-- `/frame editor on|off` — 开关圆角输入框（写回配置）
-- `/frame footer on|off` — 开关 footer（写回配置）
+- `/frame editor on|off` — 开关自定义输入框（即时恢复/启用，写回配置）
+- `/frame footer on|off` — 开关自定义 footer（即时恢复/启用，写回配置）
 - `/frame rows <json>` — 改模块布局，如 `/frame rows [["cwd","git","spacer","model"]]`
 
 ## 单槽说明

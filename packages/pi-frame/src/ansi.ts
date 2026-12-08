@@ -1,12 +1,5 @@
 /**
- * Minimal ANSI handling shared by the framed editor and the footer.
- *
- * Pi renders every line as ANSI-styled text, and the editor embeds a
- * zero-width OSC cursor marker (see pi-tui CURSOR_MARKER). Width math is
- * delegated to pi-tui's own helpers (visibleWidth / truncateToWidth) which
- * understand those sequences; this module only needs two things:
- *   - strip sequences for cheap plain-text checks
- *   - swap the first/last VISIBLE character of a line without touching SGR runs
+ * Minimal ANSI + 24-bit TrueColor helpers shared by all pi-frame skins.
  */
 
 const ANSI_SEQ = /\x1b(?:\[[0-9;:?]*[A-Za-z]|\][^\x07\x1b]*(?:\x07|\x1b\\)|_[^\x07\x1b]*(?:\x07|\x1b\\))/g;
@@ -16,23 +9,60 @@ export function stripAnsi(s: string): string {
 	return s.replace(ANSI_SEQ, "");
 }
 
-const SGR_HEAD = /^(?:\x1b\[[0-9;:?]*m)+/;
-const SGR_TAIL = /(?:\x1b\[[0-9;:?]*m)+$/;
+/* ------------------------------------------------------------------ */
+/* 24-bit TrueColor RGB interpolation                                  */
+/* ------------------------------------------------------------------ */
 
-/**
- * Replace the first and last visible character of a single-line border string
- * while preserving any leading/trailing SGR runs around it. `grow` inserts
- * extra `─` glyphs before the last character so an inner-width border can be
- * stretched to the outer frame width. Returns null when the line does not
- * look like a plain border (`───`) so callers can fall back unmodified.
- */
-export function swapBorderEnds(line: string, first: string, last: string, grow = 0): string | null {
-	const head = SGR_HEAD.exec(line)?.[0] ?? "";
-	const rest = line.slice(head.length);
-	const tail = SGR_TAIL.exec(rest)?.[0] ?? "";
-	const plain = rest.slice(0, rest.length - tail.length);
-	if (plain.length < 2) return null;
-	if (!plain.startsWith("─") || !plain.endsWith("─")) return null;
-	// Border glyphs are single-width, so a 1:1 swap keeps the width identical.
-	return head + first + plain.slice(1, -1) + "─".repeat(grow) + last + tail;
+export type RGB = readonly [number, number, number];
+
+function lerp(a: number, b: number, t: number): number {
+	return Math.round(a + (b - a) * t);
+}
+
+export function sample3Stop(stops: readonly [RGB, RGB, RGB], t: number): RGB {
+	const clamped = Math.max(0, Math.min(1, t));
+	const [c0, c1, c2] = stops;
+	if (clamped <= 0.5) {
+		const u = clamped * 2;
+		return [lerp(c0[0], c1[0], u), lerp(c0[1], c1[1], u), lerp(c0[2], c1[2], u)];
+	}
+	const u = (clamped - 0.5) * 2;
+	return [lerp(c1[0], c2[0], u), lerp(c1[1], c2[1], u), lerp(c1[2], c2[2], u)];
+}
+
+export function rgbFg(c: RGB): string {
+	return `\x1b[38;2;${c[0]};${c[1]};${c[2]}m`;
+}
+
+export function rgbBg(c: RGB): string {
+	return `\x1b[48;2;${c[0]};${c[1]};${c[2]}m`;
+}
+
+/** Paint a horizontal plain string with a 3-stop foreground gradient. */
+export function gradientFg(
+	text: string,
+	stops: readonly [RGB, RGB, RGB],
+	offset = 0,
+	totalSpan?: number,
+	phase = 0,
+): string {
+	const chars = Array.from(text);
+	if (chars.length === 0) return "";
+	const denom = Math.max(1, (totalSpan ?? chars.length) - 1);
+	let lastKey = "";
+	let out = "";
+	for (let i = 0; i < chars.length; i++) {
+		const rawT = (offset + i) / denom + phase;
+		// Ping-pong wrap for smooth animated flow when phase > 0
+		const mod = ((rawT % 2) + 2) % 2;
+		const t = mod <= 1 ? mod : 2 - mod;
+		const c = sample3Stop(stops, t);
+		const key = `${c[0]},${c[1]},${c[2]}`;
+		if (key !== lastKey) {
+			out += rgbFg(c);
+			lastKey = key;
+		}
+		out += chars[i];
+	}
+	return `${out}\x1b[39m`;
 }
