@@ -39,11 +39,11 @@ Pi coding agent 的 UI 增强扩展包：启动页、Chat 左右布局气泡、�
 
 ### 3. 三档信息密度（minimal / standard / detailed）
 
-- **`minimal`（极简，默认）**：整个 Turn 的思考与工具调用（保留 `Agent` 子代理让位）融合为左对齐单行胶囊：
-  - 思考阶段：`✻ thinking... <最新单行思考文本实时滚动>`
-  - 执行阶段：`⟳ Working... · <Tool> <摘要> (已完成/总数) ▸`
-  - 完成定格：`▸ Worked [for Ns] · [thought] · N tools · +A -D`
-  - **3 级点击钻取**：点标题行展开「思考节点 + 工具列表」→ 点思考/工具标题行展开完整内容（点击展开后的正文区域不误触折叠，方便选中复制）
+- **`minimal`（极简，默认）**：按真实时间线展示交错的思考与工具步骤（不可再缩成 1 行）：
+  - 第 1 行固定显示状态与统计：`Working`（运行中，全轮持续直至 `agent_settled`）/ `Worked`（已完成）+ 时长、思考时长、工具数与增删行数
+  - 列表严格按真实发生顺序排列（`Thought #1 → tool → tool → Thought #2 → tool → …`），最小态保留**最新 6 个步骤**的滑动窗口（新步骤从底部出现、旧步骤从顶部顶出，超过 6 步时顶部显示可点击的 `… N earlier steps`）
+  - 最底部永远呈现当前真实活动：思考中显示 `✻ thinking... <最新单行思考>`、工具执行中显示 `⟳ <工具与摘要>`、工具间隙等待模型首字（TTFT）时显示 `◐ Waiting for model…`（结束后自动消失）
+  - 点击任意一段 `Thought` 只展开该步思考，点击任意工具标题展开完整详情，点击第 1 行或提示行在「最新 6 步」与「全部时间线」间切换
 - **`standard`（标准）**：每个工具折叠展示为单行摘要（如 `➔ Bash ✓ npm test — passed`），点击展开为完整工具详情盒（展开即完整输出，无 50 行截断），再点折叠回单行；思考块显示标题 + 2 行尾部预览
 - **`detailed`（详细）**：纯 Pi 原生全量展开（思考块与所有工具调用直接透传 Pi 原生渲染器且强制 `expanded: true`）
 - **原地实时切换**：执行 `/pi-ui minimal|standard|detailed`、`/pi-ui layout`、`/pi-ui gradient` 会按文档顺序重建屏幕上的会话组件并强制重绘，无需 `/reload` 或重启 Pi
@@ -78,7 +78,7 @@ Pi 的 TUI 每次键击都会遍历整个会话树调用每个历史组件的 `r
 
 | 配置键 | 命令 | 默认 | 可选值 | 说明 |
 |---|---|---|---|---|
-| `density` | `/pi-ui minimal\|standard\|detailed` | `minimal` | `minimal` / `standard` / `detailed` | 三档信息密度：<br>• **minimal（极简，默认）**：单行 Turn 融合胶囊，3 级点击钻取展开<br>• **standard（标准）**：每条工具占一行，点击展开完整详情盒、再点折叠回单行<br>• **detailed（详细）**：纯 Pi 原生全量展开 |
+| `density` | `/pi-ui minimal\|standard\|detailed` | `minimal` | `minimal` / `standard` / `detailed` | 三档信息密度：<br>• **minimal（极简，默认）**：`Working/Worked` 状态头 + 真实交错时间线（最新 6 步滑动窗口，可展开全部）<br>• **standard（标准）**：每条工具占一行，点击展开完整详情盒、再点折叠回单行<br>• **detailed（详细）**：纯 Pi 原生全量展开 |
 | `layout` | `/pi-ui layout chat\|classic` | `chat` | `chat` / `classic` | 会话布局：`chat` 为右侧气泡 + 时间戳（宽度 `< 60` 自动降级）；`classic` 为 Pi 原生上下布局 |
 | `bubbleGradient` | `/pi-ui gradient on\|off` | `true` | `true` / `false` | 用户气泡背景：开启为 G3 24-bit 对角流光渐变 + 语义色（普通对话深海青蓝 / Skill 模板暮紫极光），关闭回退主题纯色 |
 

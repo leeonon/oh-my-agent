@@ -1,13 +1,14 @@
-// Minimal-density Turn Capsule (Option B2):
-// Collapses an entire turn's thinking + tool calls into a single live line:
-//   - Thinking: `✻ thinking... <latest rolling single-line text>`
-//   - Working:  `⟳ Working... · <Tool> <arg> (done/total) ▸`
-//   - Settled:  `▸ Worked for Ns · thought Ms · N tools · +A -D`
-//
-// Supports 3-level click-to-expand:
-//   L0: single-line summary capsule
-//   L1: click header → expands thinking node + tool list
-//   L2: click thinking node → full thinking text; click any tool row → full tool detail
+// Minimal-density Turn Timeline (unified chronological steps + sliding window):
+//   - Row 0: ALWAYS `Working` (live) or `Worked` (settled) + duration & stats.
+//     Never morphs into `Thinking...`. Click toggles between latest 6 steps and full timeline.
+//   - Body: True chronological sequence of interleaved `ThinkingStep` and `ToolStep`
+//     items (`Thought #1 → tool → tool → Thought #2 → tool → ...`).
+//   - Sliding window: Minimum state keeps the latest 6 steps visible (new steps
+//     append at bottom, pushing older ones out the top with a clickable
+//     `… N earlier steps` row). Cannot collapse smaller than this minimum state.
+//   - Live bottom node: When running (`before_agent_start → agent_settled`) and
+//     no step is currently streaming/executing (i.e. genuine LLM API TTFT wait),
+//     appends `└─ ◐ Waiting for model…` at the bottom until the next step arrives.
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
@@ -19,8 +20,24 @@ import { requestUiRender } from "./welcome/index.ts";
 
 const STORE_KEY = Symbol.for("pi-ui.minimal-turn.store");
 const SWEEP_FRAME_MS = 90;
+const WAIT_SPIN = ["◐", "◓", "◑", "◒"] as const;
+const LIVE_TICK_MS = 500;
+/** Number of most recent chronological steps (thinking + tools) kept visible in minimum state. */
+const MINIMAL_VISIBLE_STEPS = 6;
 
-export interface TurnToolEntry {
+export interface ThinkingStep {
+  kind: "thinking";
+  key: string;
+  text: string;
+  latestLine: string;
+  isActive: boolean;
+  startedAt: number;
+  durationMs?: number;
+  expanded: boolean;
+}
+
+export interface ToolStep {
+  kind: "tool";
   toolCallId: string;
   toolName: string;
   summary: string;
@@ -30,13 +47,15 @@ export interface TurnToolEntry {
   additions: number;
   removals: number;
   expanded: boolean;
-  /** Renders the full tool detail when expanded (Level 2). */
+  /** Renders the full tool detail when expanded. */
   renderDetail?: (width: number) => string[];
 }
 
+export type TurnStep = ThinkingStep | ToolStep;
+
 type HitTarget =
   | { kind: "toggle-turn" }
-  | { kind: "toggle-thinking" }
+  | { kind: "toggle-thinking"; key: string }
   | { kind: "toggle-tool"; toolCallId: string };
 
 export interface MinimalTurn {
@@ -44,15 +63,10 @@ export interface MinimalTurn {
   startedAt: number;
   completedAt?: number;
   leader?: object;
-  isThinking: boolean;
-  thinkingStartedAt?: number;
-  thinkingMs: number;
-  thinkingLatestLine: string;
-  thinkingRuns: Map<string, string>;
-  tools: TurnToolEntry[];
-  toolsById: Map<string, TurnToolEntry>;
+  steps: TurnStep[];
+  thinkingByKey: Map<string, ThinkingStep>;
+  toolsById: Map<string, ToolStep>;
   turnExpanded: boolean;
-  thinkingExpanded: boolean;
   hitMap: Array<HitTarget | undefined>;
   /** Monotonic revision bumped on every state/expand change to drive O(1) render cache. */
   version: number;
@@ -63,6 +77,11 @@ export interface MinimalTurn {
 interface TurnStore {
   nextId: number;
   activeTurn?: MinimalTurn;
+  /** True between `before_agent_start` and `agent_settled`: prevents false
+   *  "Worked" flashes during LLM TTFT gaps between completed tools and the
+   *  next streaming step. */
+  agentRunning: boolean;
+  liveTimer?: ReturnType<typeof setInterval>;
   turnByComponent: WeakMap<object, MinimalTurn>;
   /** Assistant components that already emitted visible text and sealed their phase. */
   closedAfterComponent: WeakSet<object>;
@@ -75,10 +94,12 @@ function store(): TurnStore {
   if (existing && typeof existing === "object") {
     const s = existing as TurnStore;
     if (!s.closedAfterComponent) s.closedAfterComponent = new WeakSet();
+    if (typeof s.agentRunning !== "boolean") s.agentRunning = false;
     return s;
   }
   const created: TurnStore = {
     nextId: 1,
+    agentRunning: false,
     turnByComponent: new WeakMap(),
     closedAfterComponent: new WeakSet(),
   };
@@ -86,19 +107,38 @@ function store(): TurnStore {
   return created;
 }
 
+function stopLiveTimer(): void {
+  const s = store();
+  if (s.liveTimer) {
+    clearInterval(s.liveTimer);
+    s.liveTimer = undefined;
+  }
+}
+
+function startLiveTimer(): void {
+  const s = store();
+  if (s.liveTimer) return;
+  s.liveTimer = setInterval(() => {
+    if (!store().agentRunning) {
+      stopLiveTimer();
+      return;
+    }
+    requestUiRender();
+  }, LIVE_TICK_MS);
+  if (typeof s.liveTimer === "object" && s.liveTimer && "unref" in s.liveTimer) {
+    (s.liveTimer as { unref: () => void }).unref();
+  }
+}
+
 function createTurn(): MinimalTurn {
   const s = store();
   const turn: MinimalTurn = {
     id: s.nextId++,
     startedAt: Date.now(),
-    isThinking: false,
-    thinkingMs: 0,
-    thinkingLatestLine: "",
-    thinkingRuns: new Map(),
-    tools: [],
+    steps: [],
+    thinkingByKey: new Map(),
     toolsById: new Map(),
     turnExpanded: false,
-    thinkingExpanded: false,
     hitMap: [],
     version: 0,
   };
@@ -106,15 +146,24 @@ function createTurn(): MinimalTurn {
   return turn;
 }
 
+function freezeThinkingSteps(turn: MinimalTurn): void {
+  for (const step of turn.thinkingByKey.values()) {
+    if (step.isActive) {
+      step.isActive = false;
+      if (step.durationMs === undefined) {
+        step.durationMs = Math.max(1, Date.now() - step.startedAt);
+      }
+    }
+  }
+}
+
 export function beginNewTurn(): MinimalTurn {
   const prev = store().activeTurn;
-  // If the current active turn hasn't recorded any thinking or tools yet
-  // (e.g. message_start fired right before UserMessageComponent.rebuild), reuse it.
-  if (prev && !prev.leader && prev.thinkingRuns.size === 0 && prev.tools.length === 0) {
+  if (prev && !prev.leader && prev.steps.length === 0) {
     return prev;
   }
   if (prev && prev.completedAt === undefined) {
-    prev.isThinking = false;
+    freezeThinkingSteps(prev);
     prev.completedAt = Date.now();
     prev.version += 1;
   }
@@ -126,7 +175,10 @@ export function getOrCreateActiveTurn(): MinimalTurn {
 }
 
 export function resetActiveTurn(): void {
-  store().activeTurn = undefined;
+  const s = store();
+  s.agentRunning = false;
+  stopLiveTimer();
+  s.activeTurn = undefined;
 }
 
 /** Clear every turn and component binding before a full-tree rebuild (e.g. density switch). */
@@ -137,9 +189,30 @@ export function resetAllTurns(): void {
   s.closedAfterComponent = new WeakSet();
 }
 
+export function setAgentRunning(running: boolean): void {
+  const s = store();
+  s.agentRunning = running;
+  if (running) {
+    startLiveTimer();
+  } else {
+    stopLiveTimer();
+  }
+  const active = s.activeTurn;
+  if (!active) return;
+  if (running) {
+    active.completedAt = undefined;
+    active.version += 1;
+  } else {
+    freezeThinkingSteps(active);
+    if (active.completedAt === undefined) active.completedAt = Date.now();
+    active.version += 1;
+  }
+  requestUiRender();
+}
+
 /**
  * Seal the current minimal phase once an AssistantMessageComponent emits
- * visible text, so any subsequent tool calls or thinking start a fresh capsule
+ * visible text, so any subsequent tool calls or thinking start a fresh panel
  * below the reply in exact chronological order. Idempotent per component.
  */
 export function closePhaseAfterComponent(component: object): void {
@@ -181,7 +254,15 @@ export function isTurnLeader(component: object): boolean {
   return turn !== undefined && turn.leader === component;
 }
 
-/** Record thinking progress into a turn. */
+function latestNonEmptyLine(text: string): string {
+  const lines = text
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  return lines[lines.length - 1] ?? "";
+}
+
+/** Record or update a chronological thinking step inside a turn. */
 export function updateTurnThinking(
   turn: MinimalTurn,
   runKey: string,
@@ -190,26 +271,39 @@ export function updateTurnThinking(
   doneDurationMs?: number,
 ): void {
   const cleaned = fullText.trim();
-  if (cleaned) {
-    turn.thinkingRuns.set(runKey, cleaned);
-    const lines = cleaned
-      .split("\n")
-      .map((l) => l.replace(/\s+/g, " ").trim())
-      .filter(Boolean);
-    const latest = lines[lines.length - 1] ?? "";
-    if (latest) turn.thinkingLatestLine = latest;
+  let step = turn.thinkingByKey.get(runKey);
+  if (!step) {
+    step = {
+      kind: "thinking",
+      key: runKey,
+      text: cleaned,
+      latestLine: cleaned ? latestNonEmptyLine(cleaned) : "",
+      isActive,
+      startedAt: Date.now(),
+      ...(doneDurationMs !== undefined ? { durationMs: doneDurationMs } : {}),
+      expanded: false,
+    };
+    turn.thinkingByKey.set(runKey, step);
+    turn.steps.push(step);
+  } else {
+    if (cleaned) {
+      step.text = cleaned;
+      const latest = latestNonEmptyLine(cleaned);
+      if (latest) step.latestLine = latest;
+    }
+    step.isActive = isActive;
+    if (!isActive) {
+      if (doneDurationMs !== undefined) {
+        step.durationMs = doneDurationMs;
+      } else if (step.durationMs === undefined) {
+        step.durationMs = Math.max(1, Date.now() - step.startedAt);
+      }
+    }
   }
+
   if (isActive) {
-    turn.isThinking = true;
-    if (turn.thinkingStartedAt === undefined) turn.thinkingStartedAt = Date.now();
     turn.completedAt = undefined;
   } else {
-    turn.isThinking = false;
-    if (doneDurationMs !== undefined) {
-      turn.thinkingMs = Math.max(turn.thinkingMs, doneDurationMs);
-    } else if (turn.thinkingStartedAt !== undefined) {
-      turn.thinkingMs = Math.max(turn.thinkingMs, Date.now() - turn.thinkingStartedAt);
-    }
     maybeSettleTurn(turn);
   }
   turn.version += 1;
@@ -247,7 +341,7 @@ function summarizeToolArgs(args: Record<string, unknown>): string {
   return "";
 }
 
-/** Register or update a ToolExecutionComponent inside its turn. */
+/** Register or update a chronological ToolStep inside its turn. */
 export function upsertTurnTool(
   component: object,
   rawName: string,
@@ -262,6 +356,7 @@ export function upsertTurnTool(
   let entry = turn.toolsById.get(toolCallId);
   if (!entry) {
     entry = {
+      kind: "tool",
       toolCallId,
       toolName: rawName,
       summary: summarizeToolArgs(args),
@@ -272,8 +367,8 @@ export function upsertTurnTool(
       expanded: false,
       renderDetail,
     };
-    turn.tools.push(entry);
     turn.toolsById.set(toolCallId, entry);
+    turn.steps.push(entry);
   } else {
     const nextSummary = summarizeToolArgs(args);
     if (nextSummary) entry.summary = nextSummary;
@@ -310,9 +405,24 @@ export function upsertTurnTool(
   return turn;
 }
 
+function anyStepActive(turn: MinimalTurn): boolean {
+  for (const step of turn.steps) {
+    if (step.kind === "thinking" && step.isActive) return true;
+    if (step.kind === "tool" && step.status === "running") return true;
+  }
+  return false;
+}
+
+function isTurnLive(turn: MinimalTurn): boolean {
+  const s = store();
+  if (s.agentRunning && s.activeTurn === turn) return true;
+  return anyStepActive(turn);
+}
+
 function maybeSettleTurn(turn: MinimalTurn): void {
-  const anyRunning = turn.tools.some((t) => t.status === "running");
-  if (!turn.isThinking && !anyRunning && turn.completedAt === undefined) {
+  const s = store();
+  if (s.agentRunning && s.activeTurn === turn) return;
+  if (!anyStepActive(turn) && turn.completedAt === undefined) {
     turn.completedAt = Date.now();
   }
 }
@@ -320,10 +430,14 @@ function maybeSettleTurn(turn: MinimalTurn): void {
 export function settleActiveTurn(): void {
   const turn = store().activeTurn;
   if (!turn) return;
-  turn.isThinking = false;
+  freezeThinkingSteps(turn);
   if (turn.completedAt === undefined) turn.completedAt = Date.now();
   turn.version += 1;
 }
+
+/* ------------------------------------------------------------------ */
+/* Rendering                                                           */
+/* ------------------------------------------------------------------ */
 
 function safeFg(theme: Theme | undefined, token: string, text: string): string {
   if (!theme) return text;
@@ -359,80 +473,64 @@ function formatElapsedShort(ms: number): string {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
+function stepThinkingMs(step: ThinkingStep): number {
+  if (step.isActive) return Math.max(step.durationMs ?? 0, Date.now() - step.startedAt);
+  return step.durationMs ?? 0;
+}
+
 function renderHeaderLine(turn: MinimalTurn, theme: Theme | undefined, width: number, pad: string): string {
-  const runningTool = [...turn.tools].reverse().find((t) => t.status === "running");
-  const doneCount = turn.tools.filter((t) => t.status !== "running").length;
-  const failedCount = turn.tools.filter((t) => t.status === "error").length;
-  const totalCount = turn.tools.length;
-  const chevron = turn.turnExpanded ? "▾" : "▸";
+  const live = isTurnLive(turn);
+  const expandable = turn.steps.length > MINIMAL_VISIBLE_STEPS;
 
-  // 1. Active tool execution takes precedence: `⟳ Working... · Edit src/config.ts (2/3) ▸`
-  if (runningTool) {
-    const name = displayToolName(runningTool.toolName);
-    const countPart = totalCount > 1 ? ` (${doneCount}/${totalCount})` : "";
-    const summaryPart = runningTool.summary ? ` ${safeFg(theme, "muted", runningTool.summary)}` : "";
-    const line =
-      `${pad}${safeFg(theme, "warning", "⟳ Working...")} ` +
-      `${safeFg(theme, "dim", "·")} ${safeFg(theme, "accent", name)}${summaryPart}` +
-      `${safeFg(theme, "dim", `${countPart} ${chevron}`)}`;
-    return fitLine(line, width);
+  let totalThinkingMs = 0;
+  let thinkingCount = 0;
+  let toolCount = 0;
+  let failedCount = 0;
+  let adds = 0;
+  let dels = 0;
+
+  for (const step of turn.steps) {
+    if (step.kind === "thinking") {
+      thinkingCount += 1;
+      totalThinkingMs += stepThinkingMs(step);
+    } else {
+      toolCount += 1;
+      if (step.status === "error") failedCount += 1;
+      adds += step.additions;
+      dels += step.removals;
+    }
   }
 
-  // 2. Actively thinking (no running tool): `✻ thinking... <latest rolling single-line text>`
-  if (turn.isThinking) {
-    const head = `${pad}${sweepLabel(theme, "✻ thinking...")}`;
-    const snippet = turn.thinkingLatestLine;
-    if (!snippet) return fitLine(head, width);
-    const budget = Math.max(0, width - visibleWidth(head) - 1);
-    if (budget <= 4) return fitLine(head, width);
-    const clipped = truncateToWidth(snippet, budget, "…");
-    const styledSnippet = theme ? theme.italic(safeFg(theme, "muted", clipped)) : clipped;
-    return fitLine(`${head} ${styledSnippet}`, width);
-  }
-
-  // 3. Settled turn: `▸ Worked for 11s · thought 4s · 3 tools · +42 -24`
-  const rawElapsedMs = Math.max(0, (turn.completedAt ?? Date.now()) - turn.startedAt);
+  const rawElapsedMs = Math.max(0, (live ? Date.now() : (turn.completedAt ?? Date.now())) - turn.startedAt);
   const hasRealElapsed = rawElapsedMs >= 500;
   const parts: string[] = [];
 
-  if (totalCount === 0 && turn.thinkingRuns.size > 0) {
-    const labelText =
-      turn.thinkingMs >= 500
-        ? `Thought for ${formatThoughtDuration(turn.thinkingMs)}`
-        : hasRealElapsed
-          ? `Thought for ${formatThoughtDuration(rawElapsedMs)}`
-          : "Thought";
-    const label = theme
-      ? theme.italic(safeFg(theme, "thinkingText", labelText))
-      : labelText;
-    return fitLine(`${pad}${safeFg(theme, "dim", chevron)} ${label}`, width);
+  if (live) {
+    const label = hasRealElapsed
+      ? `Working · ${formatThoughtDuration(rawElapsedMs)}`
+      : "Working";
+    parts.push(safeFg(theme, "warning", label));
+  } else {
+    parts.push(
+      safeFg(
+        theme,
+        "muted",
+        hasRealElapsed ? `Worked for ${formatThoughtDuration(rawElapsedMs)}` : "Worked",
+      ),
+    );
   }
 
-  parts.push(
-    safeFg(
-      theme,
-      "muted",
-      hasRealElapsed ? `Worked for ${formatThoughtDuration(rawElapsedMs)}` : "Worked",
-    ),
-  );
-  if (turn.thinkingRuns.size > 0) {
+  if (thinkingCount > 0) {
     const label =
-      turn.thinkingMs >= 500 ? `thought ${formatThoughtDuration(turn.thinkingMs)}` : "thought";
+      totalThinkingMs >= 500 ? `thought ${formatThoughtDuration(totalThinkingMs)}` : "thought";
     parts.push(safeFg(theme, "dim", label));
   }
-  if (totalCount > 0) {
-    const noun = totalCount === 1 ? "tool" : "tools";
-    parts.push(safeFg(theme, "dim", `${totalCount} ${noun}`));
+  if (toolCount > 0) {
+    const noun = toolCount === 1 ? "tool" : "tools";
+    parts.push(safeFg(theme, "dim", `${toolCount} ${noun}`));
   }
   if (failedCount > 0) {
     parts.push(safeFg(theme, "error", `✘ ${failedCount} failed`));
-  }
-
-  let adds = 0;
-  let dels = 0;
-  for (const t of turn.tools) {
-    adds += t.additions;
-    dels += t.removals;
   }
   if (adds > 0 || dels > 0) {
     const plus = adds > 0 ? safeFg(theme, "toolDiffAdded", `+${adds}`) : "";
@@ -440,11 +538,22 @@ function renderHeaderLine(turn: MinimalTurn, theme: Theme | undefined, width: nu
     parts.push([plus, minus].filter(Boolean).join(" "));
   }
 
+  let lead: string;
+  if (expandable) {
+    const chev = safeFg(theme, "dim", turn.turnExpanded ? "▾" : "▸");
+    lead = live ? `${chev} ${safeFg(theme, "warning", "⟳")}` : chev;
+  } else if (live) {
+    lead = safeFg(theme, "warning", "⟳");
+  } else {
+    lead = safeFg(theme, failedCount > 0 ? "error" : "dim", "●");
+  }
+
   const sep = safeFg(theme, "dim", " · ");
-  return fitLine(`${pad}${safeFg(theme, "dim", chevron)} ${parts.join(sep)}`, width);
+  return fitLine(`${pad}${lead} ${parts.join(sep)}`, width);
 }
 
-/** Render the Turn Capsule (L0, L1, L2) and populate `turn.hitMap` for click handling. */
+/** Render the chronological Turn Timeline (minimum state: latest 6 steps)
+ *  and populate `turn.hitMap` for click handling. */
 export function renderMinimalTurnCapsule(
   turn: MinimalTurn,
   theme: Theme | undefined,
@@ -453,104 +562,144 @@ export function renderMinimalTurnCapsule(
 ): string[] {
   const safeWidth = Math.max(1, Math.floor(width));
   const safePad = Math.max(0, Math.min(4, Math.floor(outputPad)));
-  const live = turn.isThinking || turn.tools.some((t) => t.status === "running");
+  const live = isTurnLive(turn);
   const sig = `${safeWidth}|${safePad}|${turn.version}`;
   if (!live && turn.cachedSig === sig && turn.cachedLines) {
     return turn.cachedLines;
   }
 
   const pad = " ".repeat(safePad);
+  const indent = `${pad}  `;
   const rows: string[] = [];
   const hits: Array<HitTarget | undefined> = [];
 
+  const totalSteps = turn.steps.length;
+  const expandable = totalSteps > MINIMAL_VISIBLE_STEPS;
+
+  // Row 0: Working / Worked status header
   rows.push(renderHeaderLine(turn, theme, safeWidth, pad));
-  hits.push({ kind: "toggle-turn" });
+  hits.push(expandable ? { kind: "toggle-turn" } : undefined);
 
-  if (!turn.turnExpanded) {
-    turn.hitMap = hits;
-    return rows;
-  }
+  // Genuine LLM API wait tail (only when live and no thinking/tool step is active)
+  const showWaitingTail = live && !anyStepActive(turn);
 
-  // Level 1: Thinking node + Tool list
-  const hasThinking = turn.thinkingRuns.size > 0;
-  const totalTools = turn.tools.length;
-  const indent = `${pad}  `;
+  // Sliding window of latest MINIMAL_VISIBLE_STEPS items: when the waiting tail
+  // is shown in collapsed mode, it occupies 1 slot of the window so transitions
+  // between `Waiting for model…` and the next incoming step stay height-locked
+  // with zero vertical jitter.
+  const stepBudget =
+    !turn.turnExpanded && showWaitingTail ? MINIMAL_VISIBLE_STEPS - 1 : MINIMAL_VISIBLE_STEPS;
+  const hiddenCount = turn.turnExpanded ? 0 : Math.max(0, totalSteps - stepBudget);
+  const visibleSteps = hiddenCount > 0 ? turn.steps.slice(-stepBudget) : turn.steps;
 
-  if (hasThinking) {
-    const isLast = totalTools === 0;
-    const branch = isLast ? "└─" : "├─";
-    const chev = turn.thinkingExpanded ? "▾" : "▸";
-    const dur = turn.thinkingMs > 0 ? `Thought for ${formatThoughtDuration(turn.thinkingMs)}` : "Thinking";
+  if (hiddenCount > 0) {
+    const noun = hiddenCount === 1 ? "step" : "steps";
     rows.push(
       fitLine(
-        `${indent}${safeFg(theme, "dim", branch)} ${safeFg(theme, "accent", "\u{f02b9}")} ${safeFg(theme, "muted", dur)} ${safeFg(theme, "dim", chev)}`,
+        `${indent}${safeFg(theme, "dim", "├─")} ${safeFg(theme, "dim", `… ${hiddenCount} earlier ${noun} (click to expand)`)}`,
         safeWidth,
       ),
     );
-    hits.push({ kind: "toggle-thinking" });
-
-    if (turn.thinkingExpanded) {
-      const fullThinking = [...turn.thinkingRuns.values()].join("\n\n");
-      const cont = isLast ? "   " : `${safeFg(theme, "dim", "│")}  `;
-      const prefix = `${indent}${cont}`;
-      const innerW = Math.max(8, safeWidth - visibleWidth(prefix));
-      const wrapped = wrapTextWithAnsi(fullThinking, innerW);
-      for (const wline of wrapped) {
-        const styled = theme ? theme.italic(safeFg(theme, "thinkingText", wline)) : wline;
-        rows.push(fitLine(`${prefix}${styled}`, safeWidth));
-        // Body rows are non-toggling so clicking/selecting text never collapses the block.
-        hits.push(undefined);
-      }
-    }
+    hits.push({ kind: "toggle-turn" });
   }
 
-  for (let i = 0; i < totalTools; i++) {
-    const tool = turn.tools[i]!;
-    const isLast = i === totalTools - 1;
+  for (let i = 0; i < visibleSteps.length; i++) {
+    const step = visibleSteps[i]!;
+    const isLast = i === visibleSteps.length - 1 && !showWaitingTail;
     const branch = isLast ? "└─" : "├─";
+
+    if (step.kind === "thinking") {
+      const chev = safeFg(theme, "dim", step.expanded ? "▾" : "▸");
+      if (step.isActive) {
+        const head = `${indent}${safeFg(theme, "dim", branch)} ${sweepLabel(theme, "✻ thinking...")}`;
+        const tailChev = ` ${chev}`;
+        const budget = Math.max(0, safeWidth - visibleWidth(head) - visibleWidth(tailChev) - 1);
+        if (step.latestLine && budget > 4) {
+          const clipped = truncateToWidth(step.latestLine, budget, "…");
+          const styledSnippet = theme ? theme.italic(safeFg(theme, "muted", clipped)) : clipped;
+          rows.push(fitLine(`${head} ${styledSnippet}${tailChev}`, safeWidth));
+        } else {
+          rows.push(fitLine(`${head}${tailChev}`, safeWidth));
+        }
+      } else {
+        const ms = stepThinkingMs(step);
+        const dur = ms >= 500 ? `Thought for ${formatThoughtDuration(ms)}` : "Thought";
+        rows.push(
+          fitLine(
+            `${indent}${safeFg(theme, "dim", branch)} ${safeFg(theme, "accent", "\u{f02b9}")} ${safeFg(theme, "muted", dur)} ${chev}`,
+            safeWidth,
+          ),
+        );
+      }
+      hits.push({ kind: "toggle-thinking", key: step.key });
+
+      if (step.expanded && step.text) {
+        const cont = isLast ? "   " : `${safeFg(theme, "dim", "│")}  `;
+        const prefix = `${indent}${cont}`;
+        const innerW = Math.max(8, safeWidth - visibleWidth(prefix));
+        const wrapped = wrapTextWithAnsi(step.text, innerW);
+        for (const wline of wrapped) {
+          const styled = theme ? theme.italic(safeFg(theme, "thinkingText", wline)) : wline;
+          rows.push(fitLine(`${prefix}${styled}`, safeWidth));
+          hits.push(undefined);
+        }
+      }
+      continue;
+    }
+
+    // Tool step
     const glyph =
-      tool.status === "error"
+      step.status === "error"
         ? safeFg(theme, "error", "✘")
-        : tool.status === "running"
+        : step.status === "running"
           ? safeFg(theme, "warning", "⟳")
           : safeFg(theme, "success", "✓");
-    const name = safeFg(theme, "muted", displayToolName(tool.toolName));
-    const summary = tool.summary
-      ? ` ${safeFg(theme, tool.status === "error" ? "error" : "accent", tool.summary)}`
+    const name = safeFg(theme, "muted", displayToolName(step.toolName));
+    const summary = step.summary
+      ? ` ${safeFg(theme, step.status === "error" ? "error" : "accent", step.summary)}`
       : "";
     const metaParts: string[] = [];
-    if (tool.additions > 0 || tool.removals > 0) {
-      const p = tool.additions > 0 ? safeFg(theme, "toolDiffAdded", `+${tool.additions}`) : "";
-      const m = tool.removals > 0 ? safeFg(theme, "toolDiffRemoved", `-${tool.removals}`) : "";
+    if (step.additions > 0 || step.removals > 0) {
+      const p = step.additions > 0 ? safeFg(theme, "toolDiffAdded", `+${step.additions}`) : "";
+      const m = step.removals > 0 ? safeFg(theme, "toolDiffRemoved", `-${step.removals}`) : "";
       metaParts.push([p, m].filter(Boolean).join(" "));
     }
-    if (tool.elapsedMs !== undefined) {
-      metaParts.push(safeFg(theme, "dim", formatElapsedShort(tool.elapsedMs)));
+    if (step.elapsedMs !== undefined) {
+      metaParts.push(safeFg(theme, "dim", formatElapsedShort(step.elapsedMs)));
     }
     const metaStr = metaParts.length > 0 ? ` ${safeFg(theme, "dim", "·")} ${metaParts.join(safeFg(theme, "dim", " · "))}` : "";
-    const chev = safeFg(theme, "dim", tool.expanded ? " ▾" : " ▸");
+    const chev = safeFg(theme, "dim", step.expanded ? " ▾" : " ▸");
 
     rows.push(fitLine(`${indent}${safeFg(theme, "dim", branch)} ${glyph} ${name}${summary}${metaStr}${chev}`, safeWidth));
-    hits.push({ kind: "toggle-tool", toolCallId: tool.toolCallId });
+    hits.push({ kind: "toggle-tool", toolCallId: step.toolCallId });
 
-    // Level 2: Expanded tool detail inline
-    if (tool.expanded && tool.renderDetail) {
+    if (step.expanded && step.renderDetail) {
       const detailIndent = `${indent}${isLast ? "   " : "│  "}`;
       const detailIndentWidth = visibleWidth(detailIndent);
       const detailWidth = Math.max(16, safeWidth - detailIndentWidth);
       let detailLines: string[] = [];
       try {
-        detailLines = tool.renderDetail(detailWidth);
+        detailLines = step.renderDetail(detailWidth);
       } catch {
         detailLines = [];
       }
       const styledIndent = isLast ? `${indent}   ` : `${indent}${safeFg(theme, "dim", "│")}  `;
       for (const dline of detailLines) {
         rows.push(fitLine(`${styledIndent}${dline}`, safeWidth));
-        // Detail body rows are non-toggling; click the tool title row to collapse.
         hits.push(undefined);
       }
     }
+  }
+
+  if (showWaitingTail) {
+    const spin = WAIT_SPIN[Math.floor(Date.now() / 250) % WAIT_SPIN.length]!;
+    rows.push(
+      fitLine(
+        `${indent}${safeFg(theme, "dim", "└─")} ${safeFg(theme, "accent", spin)} ${safeFg(theme, "dim", "Waiting for model…")}`,
+        safeWidth,
+      ),
+    );
+    hits.push(undefined);
   }
 
   turn.hitMap = hits;
@@ -564,16 +713,18 @@ export function renderMinimalTurnCapsule(
   return rows;
 }
 
-/** Handle a left-click at row `y` (0-based) on the Turn Capsule.
+/** Handle a left-click at row `y` (0-based) on the Turn Timeline.
  *  Returns true only when a clickable header/title row was hit. */
 export function handleMinimalTurnClick(turn: MinimalTurn, y: number | undefined): boolean {
   const idx = typeof y === "number" && y >= 0 && y < turn.hitMap.length ? y : 0;
   const hit = turn.hitMap[idx];
   if (!hit) return false;
   if (hit.kind === "toggle-turn") {
+    if (turn.steps.length <= MINIMAL_VISIBLE_STEPS) return false;
     turn.turnExpanded = !turn.turnExpanded;
   } else if (hit.kind === "toggle-thinking") {
-    turn.thinkingExpanded = !turn.thinkingExpanded;
+    const step = turn.thinkingByKey.get(hit.key);
+    if (step) step.expanded = !step.expanded;
   } else if (hit.kind === "toggle-tool") {
     const tool = turn.toolsById.get(hit.toolCallId);
     if (tool) tool.expanded = !tool.expanded;

@@ -17,6 +17,7 @@ import {
   isTurnLeader,
   renderMinimalTurnCapsule,
   resetActiveTurn,
+  setAgentRunning,
   setMinimalTurnTheme,
   settleActiveTurn,
   updateTurnThinking,
@@ -182,6 +183,15 @@ interface RegisterEventsApi {
 }
 
 export function registerThinkingEvents(pi: RegisterEventsApi): void {
+  pi.on("before_agent_start", () => {
+    setAgentRunning(true);
+  });
+
+  pi.on("agent_settled", () => {
+    finishThinking();
+    setAgentRunning(false);
+  });
+
   pi.on("message_start", (event: unknown) => {
     // A new turn ends any previous thinking run, even if its boundary event
     // was swallowed by provider quirks.
@@ -253,7 +263,9 @@ export function registerThinkingEvents(pi: RegisterEventsApi): void {
     if (messageHasAgentTool(message)) return;
     finishThinking();
     const hasTools = Boolean(message.content?.some((b) => b.type === "toolCall"));
-    if (!hasTools) settleActiveTurn();
+    if (!hasTools && message.stopReason !== "toolUse") {
+      settleActiveTurn();
+    }
   });
 
   pi.on("session_start", (_event: unknown, ctx: unknown) => {

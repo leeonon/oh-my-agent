@@ -32,7 +32,7 @@ export default function (pi: ExtensionAPI): void {
         {
           value: "minimal",
           label: `minimal${mark(config.density === "minimal")}`,
-          description: "极简：单行 Turn 胶囊，3 级点击展开",
+          description: "极简：Working/Worked + 真实时间线（最新 6 步滑动窗口，可展开全部）",
         },
         {
           value: "standard",
