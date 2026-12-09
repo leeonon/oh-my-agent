@@ -186,6 +186,11 @@ export interface TurnLive {
 	outputTokens: number;
 	/** Streaming tokens from the in-flight step's partial usage (message_update); reset at each message_end. */
 	liveTokens: number;
+	/** Timestamp of the first non-empty delta in the currently streaming step. */
+	liveFirstDeltaAt: number | undefined;
+	/** Paired decode tokens (output - 1) & decode duration (ms) from valid streaming steps only. */
+	tpsTokens: number;
+	tpsStreamMs: number;
 	/** Streaming time (post-TTFT) accumulated from settled steps. */
 	streamMs: number;
 	modelMs: number;
@@ -203,6 +208,9 @@ export function freshTurn(): TurnLive {
 		ttftSamples: 0,
 		outputTokens: 0,
 		liveTokens: 0,
+		liveFirstDeltaAt: undefined,
+		tpsTokens: 0,
+		tpsStreamMs: 0,
 		streamMs: 0,
 		modelMs: 0,
 		toolMs: 0,
@@ -220,6 +228,8 @@ export const sessionTotals = {
 	modelMs: 0,
 	toolMs: 0,
 	streamMs: 0,
+	tpsTokens: 0,
+	tpsStreamMs: 0,
 	ttftSumMs: 0,
 	ttftSamples: 0,
 	outputTokens: 0,
@@ -228,7 +238,7 @@ export const sessionTotals = {
 export function resetSessionTotals(): void {
 	Object.assign(sessionTotals, {
 		turns: 0, steps: 0, wallMs: 0, modelMs: 0, toolMs: 0,
-		streamMs: 0, ttftSumMs: 0, ttftSamples: 0, outputTokens: 0,
+		streamMs: 0, tpsTokens: 0, tpsStreamMs: 0, ttftSumMs: 0, ttftSamples: 0, outputTokens: 0,
 	});
 }
 
@@ -241,10 +251,20 @@ export function fmtTurnDur(ms: number): string {
 	return `${h}h ${String(m % 60).padStart(2, "0")}m`;
 }
 
-/** Live TPS over completed streaming steps (usage only exists at message_end). */
+/** Live decode TPS: strictly paired (output - 1) / decodeMs from completed
+ *  streaming steps, plus in-flight step once >= 500ms and > 1 live token. */
 export function liveTps(turn: TurnLive): number | undefined {
-	if (turn.streamMs <= 0 || turn.outputTokens <= 0) return undefined;
-	return (turn.outputTokens / turn.streamMs) * 1000;
+	let tokens = turn.tpsTokens;
+	let ms = turn.tpsStreamMs;
+	if (turn.liveFirstDeltaAt !== undefined && turn.liveTokens > 1) {
+		const inFlightMs = Date.now() - turn.liveFirstDeltaAt;
+		if (inFlightMs >= 500) {
+			tokens += turn.liveTokens - 1;
+			ms += inFlightMs;
+		}
+	}
+	if (ms < 50 || tokens <= 0) return undefined;
+	return (tokens / ms) * 1000;
 }
 
 /** Multi-line /frame stats panel: current turn + session totals. */
@@ -284,7 +304,9 @@ export function statsPanel(fg: FgFn): string {
 		if (s.ttftSamples > 0) {
 			parts.push(`${dim("TTFT 均值 ")}${val((s.ttftSumMs / s.ttftSamples / 1000).toFixed(1))}s`);
 		}
-		if (s.streamMs > 0) parts.push(`${val(String(Math.round((s.outputTokens / s.streamMs) * 1000)))} ${dim("tok/s")}`);
+		if (s.tpsStreamMs >= 50 && s.tpsTokens > 0) {
+			parts.push(`${val(String(Math.round((s.tpsTokens / s.tpsStreamMs) * 1000)))} ${dim("tok/s")}`);
+		}
 		parts.push(`${dim("累计输出 ")}${val(String(Math.round(s.outputTokens)))} ${dim("tok")}`);
 		rows.push(`${dim("会话")}: ${parts.join(dim(" · "))}`);
 	}

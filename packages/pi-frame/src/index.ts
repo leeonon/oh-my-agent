@@ -362,7 +362,9 @@ export default function (pi: ExtensionAPI) {
 	let tick: ReturnType<typeof setInterval> | undefined;
 	let turnStartedAt = 0;
 	let stepStartedAt = 0;
+	let requestStartedAt = 0;
 	let firstDeltaAt = 0;
+	let lastDeltaAt = 0;
 
 	const stopTick = () => {
 		if (tick) {
@@ -371,11 +373,17 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
+	const resetStepClocks = () => {
+		stepStartedAt = 0;
+		requestStartedAt = 0;
+		firstDeltaAt = 0;
+		lastDeltaAt = 0;
+	};
+
 	pi.on("before_agent_start", () => {
 		turnStartedAt = Date.now();
 		Object.assign(turnLive, freshTurn(), { startedAt: turnStartedAt });
-		stepStartedAt = 0;
-		firstDeltaAt = 0;
+		resetStepClocks();
 		stopTick();
 		// 1s tick: the footer row is redrawn as a whole on every change, so a
 		// faster tick reads as flicker. Whole-second display needs no more.
@@ -385,35 +393,50 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
-	// TTFT / model-time origin = turn_start (fired per LLM request, BEFORE the
-	// request goes out). message_start is not a TTFT origin: pi-ai emits the
-	// stream "start" as soon as response headers arrive, near-simultaneous
-	// with the first delta on fast providers. turn_start also includes local
-	// per-step prep (context assembly) — reported TTFT is user-perceived.
+	// Per-step fallback origin; keep the previous step's ttftLastMs intact so
+	// mid-turn tool→LLM transitions never flash "TTFT …" while waiting.
 	pi.on("turn_start", () => {
 		stepStartedAt = Date.now();
+		requestStartedAt = stepStartedAt;
 		firstDeltaAt = 0;
-		// Waiting for this step's first token: drop the stale reading so the
-		// footer shows "TTFT …". Semantics = LAST step's TTFT: a step aborted
-		// before its first token leaves no reading (we do NOT backfill the
-		// previous step's value; per-turn averages are unaffected).
-		turnLive.ttftLastMs = undefined;
+		lastDeltaAt = 0;
 		turnLive.liveTokens = 0;
+		turnLive.liveFirstDeltaAt = undefined;
 	});
 
+	// True network/model TTFT origin: fires right before the provider HTTP call
+	// (excludes local context assembly / compaction and resets cleanly on retries).
+	const markProviderRequest = () => {
+		requestStartedAt = Date.now();
+		firstDeltaAt = 0;
+		lastDeltaAt = 0;
+		turnLive.liveFirstDeltaAt = undefined;
+	};
+	pi.on("before_provider_request", markProviderRequest);
+	pi.on("before_provider_headers", markProviderRequest);
+
 	pi.on("message_update", (event) => {
-		if (!stepStartedAt) return;
-		const type = String((event.assistantMessageEvent as { type?: string })?.type ?? "");
-		if (type.endsWith("_delta") && !firstDeltaAt) {
-			firstDeltaAt = Date.now();
-			const ttft = firstDeltaAt - stepStartedAt;
-			turnLive.ttftLastMs = ttft;
-			turnLive.ttftSumMs += ttft;
-			turnLive.ttftSamples += 1;
+		const origin = requestStartedAt || stepStartedAt;
+		if (!origin) return;
+		const ev = event.assistantMessageEvent as { type?: string; delta?: unknown } | undefined;
+		const type = String(ev?.type ?? "");
+		const isContentDelta =
+			type === "text_delta" || type === "thinking_delta" || type === "toolcall_delta";
+		// Ignore empty handshake deltas (`delta: ""`) emitted by some providers.
+		const hasPayload = typeof ev?.delta === "string" ? ev.delta.length > 0 : isContentDelta;
+		if (isContentDelta && hasPayload) {
+			const now = Date.now();
+			if (!firstDeltaAt) {
+				firstDeltaAt = now;
+				turnLive.liveFirstDeltaAt = now;
+				const ttft = Math.max(1, now - origin);
+				turnLive.ttftLastMs = ttft;
+				turnLive.ttftSumMs += ttft;
+				turnLive.ttftSamples += 1;
+			}
+			lastDeltaAt = now;
 		}
-		// Live token count for the Working indicator. Anthropic reports
-		// cumulative output_tokens on message_delta (real-time); OpenAI-style
-		// providers only report usage at the end, so it steps up per message_end.
+		// Live token count for the Working indicator & in-flight TPS.
 		const message = event.message as { role?: string; usage?: { output?: number } };
 		if (message.role === "assistant" && typeof message.usage?.output === "number") {
 			turnLive.liveTokens = message.usage.output;
@@ -423,15 +446,34 @@ export default function (pi: ExtensionAPI) {
 	pi.on("message_end", (event) => {
 		const message = event.message as { role?: string; usage?: { output?: number } };
 		if (message.role !== "assistant") return;
-		if (stepStartedAt) {
-			turnLive.modelMs += Date.now() - stepStartedAt;
+		const now = Date.now();
+		const origin = requestStartedAt || stepStartedAt;
+		const outTokens = message.usage?.output ?? 0;
+
+		if (origin) {
+			turnLive.modelMs += Math.max(0, now - origin);
 			if (firstDeltaAt) {
-				turnLive.streamMs += Math.max(0, Date.now() - firstDeltaAt);
+				const decodeEnd = lastDeltaAt > firstDeltaAt ? lastDeltaAt : now;
+				const decodeMs = Math.max(0, decodeEnd - firstDeltaAt);
+				turnLive.streamMs += decodeMs;
+				// Strictly pair numerator (output - 1) and denominator (decodeMs)
+				// only for valid streaming steps (>= 50ms and > 1 token).
+				if (decodeMs >= 50 && outTokens > 1) {
+					turnLive.tpsTokens += outTokens - 1;
+					turnLive.tpsStreamMs += decodeMs;
+				}
+			} else if (outTokens > 0) {
+				// Non-streaming fallback: record TTFT without skewing decode TPS.
+				const ttft = Math.max(1, now - origin);
+				turnLive.ttftLastMs = ttft;
+				turnLive.ttftSumMs += ttft;
+				turnLive.ttftSamples += 1;
 			}
-			stepStartedAt = 0;
+			resetStepClocks();
 		}
-		turnLive.outputTokens += message.usage?.output ?? 0;
+		turnLive.outputTokens += outTokens;
 		turnLive.liveTokens = 0;
+		turnLive.liveFirstDeltaAt = undefined;
 	});
 
 	pi.on("tool_execution_end", (event) => {
@@ -450,6 +492,7 @@ export default function (pi: ExtensionAPI) {
 		if (!turnStartedAt) return;
 		const wallMs = Math.max(0, Date.now() - turnStartedAt);
 		turnStartedAt = 0;
+		resetStepClocks();
 
 		// Freeze the live turn, roll it into session totals. Clearing
 		// startedAt matters: segmentText treats startedAt!==undefined as
@@ -457,6 +500,8 @@ export default function (pi: ExtensionAPI) {
 		turnLive.startedAt = undefined;
 		turnLive.settledMs = wallMs;
 		turnLive.aborted = Boolean((event as { aborted?: boolean }).aborted);
+		turnLive.liveTokens = 0;
+		turnLive.liveFirstDeltaAt = undefined;
 		const totals = sessionTotals;
 		totals.turns += 1;
 		totals.steps += turnLive.steps;
@@ -464,6 +509,8 @@ export default function (pi: ExtensionAPI) {
 		totals.modelMs += turnLive.modelMs;
 		totals.toolMs += turnLive.toolMs;
 		totals.streamMs += turnLive.streamMs;
+		totals.tpsTokens += turnLive.tpsTokens;
+		totals.tpsStreamMs += turnLive.tpsStreamMs;
 		totals.ttftSumMs += turnLive.ttftSumMs;
 		totals.ttftSamples += turnLive.ttftSamples;
 		totals.outputTokens += turnLive.outputTokens;
