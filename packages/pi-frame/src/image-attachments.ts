@@ -12,7 +12,8 @@
 //                  1920×1080 · 453KB                    1440×900 · 164KB
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, extname } from "node:path";
+import { homedir } from "node:os";
+import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	allocateImageId,
@@ -59,7 +60,13 @@ export interface ImageAttachment {
 	kittySeq?: string;
 }
 
-function unescapeShellPath(token: string): string {
+export function expandHomePath(p: string): string {
+	if (p === "~") return homedir();
+	if (p.startsWith("~/")) return join(homedir(), p.slice(2));
+	return p;
+}
+
+export function unescapeShellPath(token: string): string {
 	const trimmed = token.trim();
 	if (
 		(trimmed.startsWith("'") && trimmed.endsWith("'")) ||
@@ -77,7 +84,7 @@ function unescapeShellPath(token: string): string {
 	return trimmed.replace(/\\(.)/g, "$1");
 }
 
-function splitPathTokens(input: string): string[] {
+export function splitPathTokens(input: string): string[] {
 	const tokens: string[] = [];
 	let cur = "";
 	let quote: "'" | '"' | null = null;
@@ -111,6 +118,21 @@ function splitPathTokens(input: string): string[] {
 	return tokens;
 }
 
+export function parseSingleImagePath(rawToken: string, resolvedPath?: string): ParsedImageToken | null {
+	const fsPath = expandHomePath(resolvedPath ?? unescapeShellPath(rawToken));
+	const ext = extname(fsPath).toLowerCase();
+	const mimeType = IMAGE_MIME[ext];
+	if (!mimeType) return null;
+	try {
+		if (!existsSync(fsPath)) return null;
+		const stat = statSync(fsPath);
+		if (!stat.isFile()) return null;
+	} catch {
+		return null;
+	}
+	return { rawToken, fsPath, mimeType };
+}
+
 export function extractDroppedImagePaths(pastedText: string): ParsedImageToken[] {
 	const trimmed = pastedText.trim();
 	if (!trimmed) return [];
@@ -119,19 +141,11 @@ export function extractDroppedImagePaths(pastedText: string): ParsedImageToken[]
 
 	const parsed: ParsedImageToken[] = [];
 	for (const rawToken of tokens) {
-		const fsPath = unescapeShellPath(rawToken);
-		if (!fsPath.startsWith("/") && !fsPath.startsWith("~/")) return [];
-		const ext = extname(fsPath).toLowerCase();
-		const mimeType = IMAGE_MIME[ext];
-		if (!mimeType) return [];
-		try {
-			if (!existsSync(fsPath)) return [];
-			const stat = statSync(fsPath);
-			if (!stat.isFile()) return [];
-		} catch {
-			return [];
-		}
-		parsed.push({ rawToken, fsPath, mimeType });
+		const rawPath = unescapeShellPath(rawToken);
+		if (!rawPath.startsWith("/") && !rawPath.startsWith("~/")) return [];
+		const img = parseSingleImagePath(rawToken, rawPath);
+		if (!img) return [];
+		parsed.push(img);
 	}
 	return parsed;
 }
@@ -220,6 +234,37 @@ export class ImageAttachmentStore {
 		this.items.clear();
 	}
 
+	/** Reconcile IDs with Editor's `pastes` map after Backspace renumbers earlier markers. */
+	reconcileWithPastes(pastes: Map<number, string>): void {
+		if (this.items.size === 0 || pastes.size === 0) return;
+		let needsSync = false;
+		for (const [id, item] of this.items) {
+			if (pastes.get(id) !== item.rawToken) {
+				needsSync = true;
+				break;
+			}
+		}
+		if (!needsSync) return;
+
+		const pool = new Map<string, ImageAttachment[]>();
+		for (const item of this.items.values()) {
+			const arr = pool.get(item.rawToken) ?? [];
+			arr.push(item);
+			pool.set(item.rawToken, arr);
+		}
+		const next = new Map<number, ImageAttachment>();
+		for (const id of [...pastes.keys()].sort((a, b) => a - b)) {
+			const raw = pastes.get(id);
+			if (!raw) continue;
+			const item = pool.get(raw)?.shift();
+			if (!item) continue;
+			item.id = id;
+			next.set(id, item);
+		}
+		this.items.clear();
+		for (const [id, item] of next) this.items.set(id, item);
+	}
+
 	activeInText(editorText: string): ImageAttachment[] {
 		if (this.items.size === 0 || !editorText.includes("[paste #")) return [];
 		const seen = new Set<number>();
@@ -247,11 +292,19 @@ export class ImageAttachmentStore {
 		if (this.items.size === 0 || !line.includes("[paste #")) return line;
 		const chipBg = rgbBg([38, 28, 58]);
 		const chipFg = rgbFg([187, 154, 247]);
-		return line.replace(/\[paste #(\d+)\]/g, (full, idStr: string) => {
-			const id = Number(idStr);
-			if (!this.items.has(id)) return full;
-			return `${chipBg}${chipFg}[◈ Img #${idStr}]\x1b[39m\x1b[49m`;
-		});
+		const focusBg = rgbBg([187, 154, 247]);
+		const focusFg = rgbFg([11, 14, 20]);
+		return line.replace(
+			/(\x1b\[7m)?\[paste #(\d+)\](\x1b\[0m)?/g,
+			(full, revOn: string | undefined, idStr: string) => {
+				const id = Number(idStr);
+				if (!this.items.has(id)) return full;
+				if (revOn) {
+					return `${focusBg}${focusFg}\x1b[1m[◈ Img #${idStr}]\x1b[22m\x1b[39m\x1b[49m`;
+				}
+				return `${chipBg}${chipFg}[◈ Img #${idStr}]\x1b[39m\x1b[49m`;
+			},
+		);
 	}
 
 	/**

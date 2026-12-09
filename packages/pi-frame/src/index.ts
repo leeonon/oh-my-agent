@@ -99,6 +99,8 @@ function installEditor(ctx: ExtensionContext, config: PiFrameConfig, pi: Extensi
 		});
 		editor.styleProvider = () => config.editor.style;
 		editor.imagePreviewProvider = () => config.editor.imagePreview;
+		editor.fileRefProvider = () => config.editor.fileRef;
+		editor.cwdProvider = () => ctx.cwd;
 		editor.modelProvider = () => ctx.model?.id;
 		editor.metricsProvider = () => buildMetricsSnapshot(frameCtx, lastFooterData);
 		editor.colorProvider = (token, text) => {
@@ -167,7 +169,8 @@ export default function (pi: ExtensionAPI) {
 	let config: PiFrameConfig = loadPiFrameConfig();
 
 	pi.registerCommand("frame", {
-		description: "pi-frame: style rail|dock | image on|off | stats | reload | editor on|off | footer on|off",
+		description:
+			"pi-frame: style rail|dock | image on|off | file on|off | stats | reload | editor on|off | footer on|off",
 		getArgumentCompletions(argumentPrefix) {
 			const mark = (active: boolean) => (active ? " [当前]" : "");
 			const all = [
@@ -190,6 +193,16 @@ export default function (pi: ExtensionAPI) {
 					value: "image off",
 					label: `image off${mark(!config.editor.imagePreview)}`,
 					description: "关闭图片芯片，保留原始路径文本",
+				},
+				{
+					value: "file on",
+					label: `file on${mark(config.editor.fileRef)}`,
+					description: "开启文件/文件夹行内胶囊 + 顶部 1 行聚焦路径检查条",
+				},
+				{
+					value: "file off",
+					label: `file off${mark(!config.editor.fileRef)}`,
+					description: "关闭文件/文件夹胶囊，保留完整路径文本",
 				},
 				{ value: "stats", label: "stats", description: "查看本轮与会话累计耗时/TTFT/TPS 统计" },
 				{ value: "reload", label: "reload", description: "重新读取 ~/.config/pi/pi-frame.json" },
@@ -231,9 +244,11 @@ export default function (pi: ExtensionAPI) {
 				case undefined:
 				case "": {
 					ctx.ui.notify(
-						`pi-frame style:${config.editor.style} image:${config.editor.imagePreview ? "on" : "off"} editor:${
-							config.editor.frame ? "on" : "off"
-						} footer:${config.footer.enabled ? "on" : "off"} config:~/.config/pi/pi-frame.json`,
+						`pi-frame style:${config.editor.style} image:${config.editor.imagePreview ? "on" : "off"} file:${
+							config.editor.fileRef ? "on" : "off"
+						} editor:${config.editor.frame ? "on" : "off"} footer:${
+							config.footer.enabled ? "on" : "off"
+						} config:~/.config/pi/pi-frame.json`,
 						"info",
 					);
 					return;
@@ -260,6 +275,18 @@ export default function (pi: ExtensionAPI) {
 					savePiFrameConfig(config);
 					footerTui?.requestRender(true);
 					ctx.ui.notify(`pi-frame image preview: ${value ? "on" : "off"} (saved)`, "info");
+					return;
+				}
+				case "file": {
+					const value = parseOnOff(rest[0]);
+					if (value === null) {
+						ctx.ui.notify("usage: /frame file on|off", "warning");
+						return;
+					}
+					config.editor.fileRef = value;
+					savePiFrameConfig(config);
+					footerTui?.requestRender(true);
+					ctx.ui.notify(`pi-frame file ref pills: ${value ? "on" : "off"} (saved)`, "info");
 					return;
 				}
 				case "reload": {
@@ -330,7 +357,7 @@ export default function (pi: ExtensionAPI) {
 				}
 				default:
 					ctx.ui.notify(
-						"usage: /frame [style rail|dock | image on|off | stats | reload | editor on|off | footer on|off | rows <json>]",
+						"usage: /frame [style rail|dock | image on|off | file on|off | stats | reload | editor on|off | footer on|off | rows <json>]",
 						"warning",
 					);
 			}

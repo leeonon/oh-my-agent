@@ -28,6 +28,8 @@ export interface PiFrameConfig {
 		style: FrameStyle;
 		/** Collapse pasted/dropped image paths into inline chips + thumbnail preview strip. */
 		imagePreview: boolean;
+		/** Collapse `@` and dropped file/folder paths into inline smart pills + 1-line inspector. */
+		fileRef: boolean;
 		/** Inner horizontal padding of the editor (Pi default: 0). */
 		paddingX: number;
 	};
@@ -38,7 +40,7 @@ export interface PiFrameConfig {
 }
 
 export const DEFAULT_CONFIG: PiFrameConfig = {
-	editor: { frame: true, style: "rail", imagePreview: true, paddingX: 0 },
+	editor: { frame: true, style: "rail", imagePreview: true, fileRef: true, paddingX: 0 },
 	footer: {
 		enabled: true,
 		rows: [
@@ -106,6 +108,7 @@ function mergeConfig(raw: unknown): PiFrameConfig {
 			cfg.editor.style = editor.style as FrameStyle;
 		}
 		if (typeof editor.imagePreview === "boolean") cfg.editor.imagePreview = editor.imagePreview;
+		if (typeof editor.fileRef === "boolean") cfg.editor.fileRef = editor.fileRef;
 		if (typeof editor.paddingX === "number" && Number.isFinite(editor.paddingX)) {
 			cfg.editor.paddingX = Math.max(0, Math.min(3, Math.floor(editor.paddingX)));
 		}
