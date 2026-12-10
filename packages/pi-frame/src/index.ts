@@ -31,8 +31,8 @@ function readConfiguredMcpNames(filePath: string): string[] {
 		if (!raw.mcpServers || typeof raw.mcpServers !== "object" || Array.isArray(raw.mcpServers)) {
 			return [];
 		}
-		return Object.entries(raw.mcpServers as Record<string, { disabled?: boolean }>)
-			.filter(([, cfg]) => !cfg?.disabled)
+		return Object.entries(raw.mcpServers as Record<string, { enabled?: boolean; disabled?: boolean }>)
+			.filter(([, cfg]) => cfg?.enabled !== false && !cfg?.disabled)
 			.map(([name]) => name);
 	} catch {
 		return [];
