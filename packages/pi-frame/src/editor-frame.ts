@@ -491,7 +491,7 @@ export class FrameEditor extends CustomEditor {
 		const headerRowCount = imageTrayLines.length + (activeFiles.length > 0 ? 1 : 0);
 		const dividerRows = headerRowCount > 0 ? 1 : 0;
 		const railRunningRows = style === "rail" && metrics.turn.running ? 1 : 0;
-		const contentStartY = 1 + headerRowCount + dividerRows + railRunningRows;
+		const contentStartY = skin.topLeadRows + 1 + headerRowCount + dividerRows + railRunningRows;
 		const contentStartX = style === "dock" ? 4 : 5;
 
 		const activePillId = this.hoveredFileId ?? stateCursorFileId;

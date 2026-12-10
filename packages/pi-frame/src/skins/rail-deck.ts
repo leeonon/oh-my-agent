@@ -6,7 +6,7 @@
 // - Clean single-row pill footer below
 
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { rgbBg, rgbFg, type RGB } from "../ansi.ts";
+import { renderHorizonLine, rgbBg, rgbFg, type RGB } from "../ansi.ts";
 import type { EditorRenderContext, FrameMetricsSnapshot, FrameSkin } from "./types.ts";
 
 const SPIN = ["◐", "◓", "◑", "◒"] as const;
@@ -81,6 +81,8 @@ export const railDeckSkin: FrameSkin = {
 	id: "rail",
 	// 1 rail col + 3 prompt cols (`  ❯ `) + 1 right margin
 	editorChromeCols: 5,
+	// 1 fade-out horizon glow line + 1 breathing row above `╻▄…`
+	topLeadRows: 2,
 
 	renderEditor(ctx: EditorRenderContext): string[] {
 		const { width, headerLines, contentLines, autocompleteLines, metrics, topScrollHint } = ctx;
@@ -105,7 +107,11 @@ export const railDeckSkin: FrameSkin = {
 				}`
 			: undefined;
 
-		const out: string[] = [paintHalfCap(width, true, rowBg, rail)];
+		const out: string[] = [
+			renderHorizonLine(width, running),
+			"",
+			paintHalfCap(width, true, rowBg, rail),
+		];
 
 		// Optional horizontal image thumbnail tray INSIDE the frame (matching Fig 3 prototype)
 		if (headerLines && headerLines.length > 0) {

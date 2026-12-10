@@ -5,7 +5,7 @@
 // - Footer collapses to a single clean sub-row: session title + TTFT/TPS
 
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { gradientFg, rgbFg, type RGB } from "../ansi.ts";
+import { gradientFg, renderHorizonLine, rgbFg, type RGB } from "../ansi.ts";
 import type { EditorRenderContext, FrameMetricsSnapshot, FrameSkin } from "./types.ts";
 
 const SPIN = ["◐", "◓", "◑", "◒"] as const;
@@ -109,6 +109,8 @@ export const auroraDockSkin: FrameSkin = {
 	id: "dock",
 	// 2 border cols + 2 prompt/margin cols (`❯ `)
 	editorChromeCols: 4,
+	// 1 fade-out horizon glow line + 1 breathing row above `╭─`
+	topLeadRows: 2,
 
 	renderEditor(ctx: EditorRenderContext): string[] {
 		const { width, headerLines, contentLines, autocompleteLines, metrics, topScrollHint } = ctx;
@@ -171,7 +173,7 @@ export const auroraDockSkin: FrameSkin = {
 		const rightBar = gradientFg("│", stops, width - 1, width, phase);
 		const innerMax = Math.max(1, width - 2);
 
-		const out: string[] = [topBorder];
+		const out: string[] = [renderHorizonLine(width, running), "", topBorder];
 
 		if (headerLines && headerLines.length > 0) {
 			const divFg = rgbFg([56, 68, 92]);

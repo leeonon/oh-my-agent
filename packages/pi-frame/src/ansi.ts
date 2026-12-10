@@ -66,3 +66,48 @@ export function gradientFg(
 	}
 	return `${out}\x1b[39m`;
 }
+
+const HORIZON_EDGE: RGB = [15, 19, 30];
+const HORIZON_IDLE_PEAK: readonly [RGB, RGB, RGB] = [
+	[68, 96, 152],
+	[112, 188, 232],
+	[128, 102, 186],
+];
+const HORIZON_RUN_PEAK: readonly [RGB, RGB, RGB] = [
+	[76, 88, 156],
+	[115, 210, 198],
+	[178, 144, 240],
+];
+
+/**
+ * Render a 1-row 24-bit fade-in/fade-out horizon line (`─`) that cleanly separates
+ * scrollable chat messages above from the pinned composer dock below.
+ */
+export function renderHorizonLine(width: number, running = false): string {
+	if (width < 6) return "";
+	const margin = width >= 24 ? 2 : 1;
+	const span = Math.max(2, width - margin * 2);
+	const stops = running ? HORIZON_RUN_PEAK : HORIZON_IDLE_PEAK;
+	const denom = Math.max(1, span - 1);
+
+	let lastKey = "";
+	let line = " ".repeat(margin);
+	for (let i = 0; i < span; i++) {
+		const t = i / denom;
+		// Smooth bell envelope: fades softly into terminal dark at both ends
+		const fade = Math.pow(Math.sin(Math.PI * t), 1.35);
+		const peak = sample3Stop(stops, t);
+		const c: RGB = [
+			lerp(HORIZON_EDGE[0], peak[0], fade),
+			lerp(HORIZON_EDGE[1], peak[1], fade),
+			lerp(HORIZON_EDGE[2], peak[2], fade),
+		];
+		const key = `${c[0]},${c[1]},${c[2]}`;
+		if (key !== lastKey) {
+			line += rgbFg(c);
+			lastKey = key;
+		}
+		line += "─";
+	}
+	return `${line}\x1b[39m`;
+}

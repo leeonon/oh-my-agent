@@ -48,6 +48,8 @@ export interface FrameSkin {
 	readonly id: FrameStyle;
 	/** Columns reserved by horizontal chrome (so CustomEditor renders at `width - chromeCols`). */
 	readonly editorChromeCols: number;
+	/** Rows rendered above the editor's top border/cap (e.g. horizon separator + breathing row). */
+	readonly topLeadRows: number;
 	/** Render the complete editor frame (top chrome + content + autocomplete + bottom chrome). */
 	renderEditor(ctx: EditorRenderContext): string[];
 	/** Render the footer lines below the editor. */
