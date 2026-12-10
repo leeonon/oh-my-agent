@@ -5,7 +5,9 @@ import {
   normalizeDensity,
   normalizeLayout,
   setBubbleGradient,
+  setCodeLineNumbers,
   setLayout,
+  setMarkdownPreview,
 } from "./config.ts";
 import { profileSnapshot, resetProfile } from "./profile.ts";
 import { registerFooter } from "./footer.ts";
@@ -15,7 +17,7 @@ import { refreshAllComponents } from "./history.ts";
 import { registerWorking } from "./working.ts";
 
 const USAGE =
-  "Usage: /pi-ui [minimal|standard|detailed | layout chat|classic | gradient on|off | profile [reset]]";
+  "Usage: /pi-ui [minimal|standard|detailed | layout chat|classic | gradient on|off | markdown on|off | linenumbers on|off | profile [reset]]";
 
 export default function (pi: ExtensionAPI): void {
   registerHeader(pi);
@@ -65,6 +67,26 @@ export default function (pi: ExtensionAPI): void {
           description: "关闭渐变，使用主题纯色气泡",
         },
         {
+          value: "markdown on",
+          label: `markdown on${mark(config.markdownPreview)}`,
+          description: "开启 M2 精密圆角卡片风 Markdown 渲染（含一键复制）",
+        },
+        {
+          value: "markdown off",
+          label: `markdown off${mark(!config.markdownPreview)}`,
+          description: "关闭 Markdown 美化，恢复 Pi 原生渲染",
+        },
+        {
+          value: "linenumbers on",
+          label: `linenumbers on${mark(config.codeLineNumbers)}`,
+          description: "开启代码块卡片行号显示",
+        },
+        {
+          value: "linenumbers off",
+          label: `linenumbers off${mark(!config.codeLineNumbers)}`,
+          description: "隐藏代码块卡片行号",
+        },
+        {
           value: "profile",
           label: "profile",
           description: "查看渲染性能剖析快照",
@@ -88,7 +110,7 @@ export default function (pi: ExtensionAPI): void {
       const trimmed = args.trim();
       const summary = () => {
         const config = getConfig();
-        return `density=${config.density} layout=${config.layout} gradient=${config.bubbleGradient ? "on" : "off"}`;
+        return `density=${config.density} layout=${config.layout} gradient=${config.bubbleGradient ? "on" : "off"} markdown=${config.markdownPreview ? "on" : "off"} linenumbers=${config.codeLineNumbers ? "on" : "off"}`;
       };
 
       if (!trimmed) {
@@ -164,6 +186,54 @@ export default function (pi: ExtensionAPI): void {
           return;
         }
         ctx.ui.notify("Usage: /pi-ui gradient on|off", "warning");
+        return;
+      }
+
+      // Markdown preview: /pi-ui markdown on | off
+      const mdMatch = trimmed.match(/^(?:markdown|md)(?:\s+(\S+))?$/i);
+      if (mdMatch) {
+        const raw = mdMatch[1]?.trim().toLowerCase();
+        if (!raw) {
+          ctx.ui.notify(`${summary()} (on | off)`, "info");
+          return;
+        }
+        if (raw === "on" || raw === "true" || raw === "1" || raw === "开") {
+          setMarkdownPreview(true);
+          refreshAllComponents();
+          ctx.ui.notify(summary(), "info");
+          return;
+        }
+        if (raw === "off" || raw === "false" || raw === "0" || raw === "关") {
+          setMarkdownPreview(false);
+          refreshAllComponents();
+          ctx.ui.notify(summary(), "info");
+          return;
+        }
+        ctx.ui.notify("Usage: /pi-ui markdown on|off", "warning");
+        return;
+      }
+
+      // Code block line numbers: /pi-ui linenumbers on | off (alias: ln)
+      const lnMatch = trimmed.match(/^(?:linenumbers|line-numbers|ln)(?:\s+(\S+))?$/i);
+      if (lnMatch) {
+        const raw = lnMatch[1]?.trim().toLowerCase();
+        if (!raw) {
+          ctx.ui.notify(`${summary()} (on | off)`, "info");
+          return;
+        }
+        if (raw === "on" || raw === "true" || raw === "1" || raw === "开") {
+          setCodeLineNumbers(true);
+          refreshAllComponents();
+          ctx.ui.notify(summary(), "info");
+          return;
+        }
+        if (raw === "off" || raw === "false" || raw === "0" || raw === "关") {
+          setCodeLineNumbers(false);
+          refreshAllComponents();
+          ctx.ui.notify(summary(), "info");
+          return;
+        }
+        ctx.ui.notify("Usage: /pi-ui linenumbers on|off", "warning");
         return;
       }
 

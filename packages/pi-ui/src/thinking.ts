@@ -88,10 +88,17 @@ function isOurs(fn: unknown): boolean {
   return typeof fn === "function" && Boolean((fn as Partial<PatchedProto>)[MARK]);
 }
 
-/** MouseRegion-shaped: render + handleMouse. Never instanceof (dual copies). */
+/** MouseRegion-shaped: render + handleMouse + child wrapper (never Markdown). */
 function isRegionLike(component: unknown): boolean {
-  const candidate = component as { render?: unknown; handleMouse?: unknown } | undefined;
-  return typeof candidate?.render === "function" && typeof candidate?.handleMouse === "function";
+  const candidate = component as
+    | { render?: unknown; handleMouse?: unknown; child?: unknown; constructor?: { name?: string } }
+    | undefined;
+  if (candidate?.constructor?.name === "Markdown") return false;
+  return (
+    typeof candidate?.render === "function" &&
+    typeof candidate?.handleMouse === "function" &&
+    candidate.child !== undefined
+  );
 }
 
 /** Hidden label regions wrap a Text whose payload contains the label. */

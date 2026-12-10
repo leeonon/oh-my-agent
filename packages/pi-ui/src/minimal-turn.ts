@@ -19,6 +19,7 @@ import { formatThoughtDuration } from "./thinking-block.ts";
 import { requestUiRender } from "./welcome/index.ts";
 
 const STORE_KEY = Symbol.for("pi-ui.minimal-turn.store");
+const STORE_SCHEMA_VERSION = 2;
 const SWEEP_FRAME_MS = 90;
 const WAIT_SPIN = ["◐", "◓", "◑", "◒"] as const;
 const LIVE_TICK_MS = 500;
@@ -75,6 +76,7 @@ export interface MinimalTurn {
 }
 
 interface TurnStore {
+  schemaVersion: number;
   nextId: number;
   activeTurn?: MinimalTurn;
   /** True between `before_agent_start` and `agent_settled`: prevents false
@@ -91,13 +93,23 @@ interface TurnStore {
 function store(): TurnStore {
   const globalAny = globalThis as Record<symbol, unknown>;
   const existing = globalAny[STORE_KEY];
-  if (existing && typeof existing === "object") {
+  if (
+    existing &&
+    typeof existing === "object" &&
+    (existing as Partial<TurnStore>).schemaVersion === STORE_SCHEMA_VERSION
+  ) {
     const s = existing as TurnStore;
     if (!s.closedAfterComponent) s.closedAfterComponent = new WeakSet();
     if (typeof s.agentRunning !== "boolean") s.agentRunning = false;
     return s;
   }
+  // Tear down any stale live timer from a previous schema version before `/reload`.
+  if (existing && typeof existing === "object") {
+    const oldTimer = (existing as { liveTimer?: ReturnType<typeof setInterval> }).liveTimer;
+    if (oldTimer) clearInterval(oldTimer);
+  }
   const created: TurnStore = {
+    schemaVersion: STORE_SCHEMA_VERSION,
     nextId: 1,
     agentRunning: false,
     turnByComponent: new WeakMap(),
@@ -406,6 +418,7 @@ export function upsertTurnTool(
 }
 
 function anyStepActive(turn: MinimalTurn): boolean {
+  if (!Array.isArray(turn.steps)) return false;
   for (const step of turn.steps) {
     if (step.kind === "thinking" && step.isActive) return true;
     if (step.kind === "tool" && step.status === "running") return true;

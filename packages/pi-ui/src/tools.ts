@@ -26,6 +26,7 @@ import { registerPiUiToolRenderer } from "./decorate.ts";
 import { installProfiler } from "./profile.ts";
 import { installThinking, registerThinkingEvents } from "./thinking.ts";
 import { installHistory } from "./history.ts";
+import { patchMarkdownPreview } from "./markdown-preview.ts";
 import { installUserBubble } from "./user-bubble.ts";
 import { renderGrepCall, renderGrepResult } from "./grep-view.ts";
 import {
@@ -70,6 +71,7 @@ export function registerToolRender(pi: ExtensionAPI): void {
   loadConfig();
   registerPiUiToolRenderer(pi);
   installUserBubble(pi);
+  patchMarkdownPreview();
   installThinking();
   registerThinkingEvents(pi);
   installHistory(pi);

@@ -62,11 +62,20 @@ Pi coding agent 的 UI 增强扩展包：启动页、Chat 左右布局气泡、�
 - **批组合并（batching）**：连续的 quiet 工具（read/ls/find）调用合并为单个无框树面板（首个调用渲染整板，其余零行），新消息/非批组工具/会话重置自动断组
 - **fitLine 兜底**：所有自绘行强制截断到终端宽度，超宽不崩
 
-### 5. 静息组件 O(1) 渲染缓存（history.ts）
+### 5. M2 精密圆角卡片风 Markdown 渲染（markdown-preview.ts）
+
+仅作用于 Assistant 回复正文（不动用户气泡与思考块），流式输出零抖动且兼容 O(1) 渲染缓存：
+
+- **圆角代码块卡片**：去掉生硬的 ```` ``` ```` 围栏，渲染为 `╭─ ◈ lang ─── ⧉ copy ─╮` 圆角玻璃卡片 + 深暗底色 + 官方语法高亮 + 自动行内折行对齐
+- **可配行号列**（`codeLineNumbers`，默认开启）：右侧对齐行号 ` 1 │ `，可通过 `/pi-ui linenumbers on|off`（简写 `/pi-ui ln on|off`）原地实时切换
+- **一键复制代码**：点击卡片右上角 `⧉ copy` 直接将纯代码源码（不含边框与行号）写入剪贴板（macOS `pbcopy` + OSC 52 兜底），右上角绿色闪烁 `✓ copied` 1.6 秒
+- **标题 / 列表 / 行内代码 / 引用**：H1 靛蓝底色徽章 `✦` + 细底线，H2 青色粗体 + 虚底线 `┈`，H3+ 暮紫 `▪`（去 `#`）；列表分级圆点 `• / ◦ / ▪` 与任务勾选 `☑ / ☐`；行内代码暗紫胶囊；引用块蓝光轨微底色
+
+### 6. 静息组件 O(1) 渲染缓存（history.ts）
 
 Pi 的 TUI 每次键击都会遍历整个会话树调用每个历史组件的 `render(width)`。`pi-ui` 不隐藏历史消息，而是为已完成的 `UserMessageComponent`、`AssistantMessageComponent`、`ToolExecutionComponent` 与极简 `MinimalTurn` 胶囊全部建立组件级 `string[]` 渲染缓存，历史消息重绘降为 O(1) 指针返回（零分配、零 ANSI 重算），兼顾完整可滚历史与流畅打字手感。
 
-### 6. 渲染剖析器（profiler）
+### 7. 渲染剖析器（profiler）
 
 包裹 pi 热点组件的原型方法，累计调用次数与耗时（跨 reload 存活，globalThis 存储），用于定位失效风暴来源。`/pi-ui profile` 查看、`/pi-ui profile reset` 重置。
 
@@ -81,6 +90,8 @@ Pi 的 TUI 每次键击都会遍历整个会话树调用每个历史组件的 `r
 | `density` | `/pi-ui minimal\|standard\|detailed` | `minimal` | `minimal` / `standard` / `detailed` | 三档信息密度：<br>• **minimal（极简，默认）**：`Working/Worked` 状态头 + 真实交错时间线（最新 6 步滑动窗口，可展开全部）<br>• **standard（标准）**：每条工具占一行，点击展开完整详情盒、再点折叠回单行<br>• **detailed（详细）**：纯 Pi 原生全量展开 |
 | `layout` | `/pi-ui layout chat\|classic` | `chat` | `chat` / `classic` | 会话布局：`chat` 为右侧气泡 + 时间戳（宽度 `< 60` 自动降级）；`classic` 为 Pi 原生上下布局 |
 | `bubbleGradient` | `/pi-ui gradient on\|off` | `true` | `true` / `false` | 用户气泡背景：开启为 G3 24-bit 对角流光渐变 + 语义色（普通对话深海青蓝 / Skill 模板暮紫极光），关闭回退主题纯色 |
+| `markdownPreview` | `/pi-ui markdown on\|off` | `true` | `true` / `false` | Assistant 回复的 M2 精密圆角卡片风 Markdown 渲染（含代码卡片一键复制、标题/列表/行内代码/引用美化） |
+| `codeLineNumbers` | `/pi-ui linenumbers on\|off` | `true` | `true` / `false` | 是否在 Markdown 代码块卡片内显示行号列（简写命令 `/pi-ui ln on\|off`） |
 
 配置文件示例：
 
@@ -88,7 +99,9 @@ Pi 的 TUI 每次键击都会遍历整个会话树调用每个历史组件的 `r
 {
   "density": "minimal",
   "layout": "chat",
-  "bubbleGradient": true
+  "bubbleGradient": true,
+  "markdownPreview": true,
+  "codeLineNumbers": true
 }
 ```
 
@@ -102,6 +115,8 @@ Pi 的 TUI 每次键击都会遍历整个会话树调用每个历史组件的 `r
 /pi-ui layout chat                      # Chat 左右布局（右侧用户气泡 + 时间戳）
 /pi-ui layout classic                   # Pi 原生上下布局
 /pi-ui gradient on|off                  # 开启/关闭用户气泡 G3 对角流光渐变
+/pi-ui markdown on|off                  # 开启/关闭 M2 精密圆角卡片风 Markdown 渲染
+/pi-ui linenumbers on|off               # 开启/关闭代码块卡片行号（简写 /pi-ui ln on|off）
 /pi-ui profile                          # 渲染剖析快照
 /pi-ui profile reset                    # 重置剖析数据
 ```

@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pi-UI Markdown 预览渲染方案</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --term: #0e1118;
+    --panel: #121622;
+    --panel-2: #171c2b;
+    --border: #252c40;
+    --text: #e6edf3;
+    --muted: #93a0b4;
+    --dim: #5d687d;
+    --blue: #7aa2f7;
+    --cyan: #7dcfff;
+    --teal: #73daca;
+    --mauve: #bb9af7;
+    --amber: #e0af68;
+    --green: #9ece6a;
+    --pink: #f7768e;
+    --mono: "JetBrains Mono", "Fira Code", "SF Mono", Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 36px 24px 80px;
+    background: radial-gradient(circle at 18% 0%, #161d31 0%, var(--bg) 52%);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.6;
+  }
+
+  .wrap { max-width: 1080px; margin: 0 auto; }
+
+  header {
+    padding-bottom: 22px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 24px;
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--teal);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+  .subtitle { margin: 8px 0 0; color: var(--muted); font-size: 14px; max-width: 720px; }
+
+  /* Toolbar */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 14px;
+    margin-bottom: 24px;
+  }
+  .tb-label { font-size: 12px; color: var(--muted); }
+  .seg {
+    display: inline-flex;
+    background: #0c0f17;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 3px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 12.5px;
+    padding: 5px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .seg button.active { background: #232c44; color: var(--text); font-weight: 600; }
+  .seg button:hover:not(.active) { color: var(--text); }
+  .tb-spacer { flex: 1; }
+  .toggle-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+    background: #0c0f17;
+    border: 1px solid var(--border);
+    padding: 5px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .toggle-pill input { accent-color: var(--teal); margin: 0; }
+
+  /* Cards */
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 22px 24px;
+    margin-bottom: 24px;
+  }
+  .card.before {
+    background: rgba(247, 118, 142, 0.035);
+    border-color: rgba(247, 118, 142, 0.22);
+  }
+  .card.rec {
+    border-color: rgba(115, 218, 202, 0.42);
+    box-shadow: 0 0 0 1px rgba(115, 218, 202, 0.1), 0 18px 40px rgba(0, 0, 0, 0.35);
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+  .card-title {
+    font-size: 18px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .badge {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid;
+  }
+  .b-teal { color: var(--teal); background: rgba(115,218,202,0.1); border-color: rgba(115,218,202,0.32); }
+  .b-blue { color: var(--blue); background: rgba(122,162,247,0.1); border-color: rgba(122,162,247,0.32); }
+  .b-mauve { color: var(--mauve); background: rgba(187,154,247,0.1); border-color: rgba(187,154,247,0.32); }
+  .b-pink { color: var(--pink); background: rgba(247,118,142,0.1); border-color: rgba(247,118,142,0.3); }
+  .card-desc { margin: 0 0 16px; font-size: 13.5px; color: var(--muted); }
+
+  /* Terminal Surface */
+  .term {
+    background: var(--term);
+    border: 1px solid #1e2436;
+    border-radius: 12px;
+    padding: 18px 22px;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.65;
+    margin-bottom: 16px;
+    color: #d6deeb;
+  }
+
+  /* Syntax colors */
+  .kw { color: #bb9af7; }
+  .fn { color: #7aa2f7; }
+  .ty { color: #7dcfff; }
+  .str { color: #9ece6a; }
+  .cm { color: #5c677d; font-style: italic; }
+  .op { color: #89ddff; }
+  .num { color: #ff9e64; }
+
+  /* Common markdown building blocks inside .term */
+  .md-p { margin: 0 0 10px; }
+  .md-p:last-child { margin-bottom: 0; }
+  .md-list { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; }
+  .md-li { display: flex; align-items: baseline; gap: 0; }
+  .md-li-indent { padding-left: 22px; }
+  .md-bullet { flex-shrink: 0; width: 18px; user-select: none; }
+  .md-li-body { flex: 1; min-width: 0; }
+
+  /* Inline code styles */
+  .ic-raw { color: var(--cyan); }
+  .ic-m1 {
+    background: #172436;
+    color: #82d4ff;
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+  .ic-m2 {
+    background: #201d35;
+    color: #c6a8ff;
+    border: 1px solid rgba(187, 154, 247, 0.22);
+    padding: 0 5px;
+    border-radius: 4px;
+  }
+  .ic-m3 {
+    background: rgba(125, 207, 255, 0.08);
+    color: #8fd8ff;
+    padding: 1px 5px;
+    border-radius: 3px;
+  }
+
+  /* --- BEFORE (Stock Pi) --- */
+  .raw-fence { color: #5c677d; }
+  .raw-code-body { padding-left: 16px; margin: 2px 0; }
+  .raw-h1 { color: var(--amber); font-weight: 700; text-decoration: underline; margin: 0 0 10px; }
+  .raw-h2 { color: var(--amber); font-weight: 700; margin: 12px 0 8px; }
+  .raw-h3 { color: var(--amber); font-weight: 700; margin: 10px 0 6px; }
+  .raw-quote { color: var(--muted); font-style: italic; border-left: 2px solid var(--dim); padding-left: 10px; margin: 10px 0; }
+
+  /* --- M1: Editorial Rail --- */
+  .m1-h1 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 14px;
+    color: #f3f7ff;
+    border-left: 3px solid var(--teal);
+    padding: 2px 0 4px 10px;
+    border-bottom: 1px solid rgba(115, 218, 202, 0.2);
+    margin: 0 0 12px;
+  }
+  .m1-h2 {
+    font-weight: 700;
+    color: var(--blue);
+    margin: 14px 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .m1-h2::before { content: "◆"; color: var(--teal); font-size: 11px; }
+  .m1-h3 {
+    font-weight: 700;
+    color: #c8d6eb;
+    margin: 10px 0 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .m1-h3::before { content: "▸"; color: var(--cyan); }
+  .m1-code {
+    background: linear-gradient(90deg, #141c2c 0%, #161b2d 65%, #1a192e 100%);
+    border-left: 3px solid var(--teal);
+    border-radius: 3px;
+    padding: 8px 14px 10px 14px;
+    margin: 10px 0 12px;
+  }
+  .m1-code-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+    margin-bottom: 6px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid rgba(115, 218, 202, 0.12);
+  }
+  .m1-lang { color: var(--teal); font-weight: 600; }
+  .m1-copy {
+    color: var(--dim);
+    font-size: 11px;
+    background: rgba(255,255,255,0.04);
+    padding: 1px 7px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .m1-copy:hover { color: var(--text); }
+  .m1-quote {
+    background: rgba(187, 154, 247, 0.06);
+    border-left: 3px solid var(--mauve);
+    padding: 6px 12px;
+    color: #b4bed2;
+    font-style: italic;
+    border-radius: 2px;
+    margin: 10px 0;
+  }
+
+  /* --- M2: Glass Card (Matches Aurora Dock) --- */
+  .m2-h1 {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    background: rgba(122, 162, 247, 0.12);
+    border: 1px solid rgba(122, 162, 247, 0.3);
+    color: #f0f5ff;
+    font-weight: 700;
+    padding: 2px 10px;
+    border-radius: 5px;
+    margin: 0 0 12px;
+  }
+  .m2-h2 {
+    font-weight: 700;
+    color: var(--cyan);
+    margin: 14px 0 8px;
+    padding-bottom: 3px;
+    border-bottom: 1px dashed rgba(125, 207, 255, 0.25);
+  }
+  .m2-h3 {
+    font-weight: 700;
+    color: var(--mauve);
+    margin: 10px 0 6px;
+  }
+  .m2-h3::before { content: "▪ "; }
+  .m2-code {
+    background: #121624;
+    border: 1px solid rgba(122, 162, 247, 0.32);
+    border-radius: 8px;
+    margin: 10px 0 12px;
+    overflow: hidden;
+  }
+  .m2-code-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: rgba(122, 162, 247, 0.08);
+    border-bottom: 1px solid rgba(122, 162, 247, 0.18);
+    padding: 4px 12px;
+    font-size: 11.5px;
+  }
+  .m2-lang { color: var(--blue); font-weight: 600; }
+  .m2-code-body { padding: 9px 14px; }
+  .m2-quote {
+    border: 1px solid rgba(139, 148, 158, 0.25);
+    border-left: 3px solid var(--blue);
+    border-radius: 6px;
+    padding: 7px 12px;
+    color: var(--muted);
+    font-style: italic;
+    margin: 10px 0;
+  }
+
+  /* --- M3: Clean Prose (Zero border noise, purest drag-selection) --- */
+  .m3-h1 {
+    font-weight: 700;
+    color: #ffffff;
+    border-bottom: 1px solid #2b344b;
+    padding-bottom: 4px;
+    margin: 0 0 12px;
+  }
+  .m3-h2 {
+    font-weight: 700;
+    color: var(--cyan);
+    margin: 14px 0 8px;
+  }
+  .m3-h3 {
+    font-weight: 700;
+    color: #c5d1e6;
+    margin: 10px 0 6px;
+  }
+  .m3-code {
+    background: #141925;
+    border-radius: 4px;
+    padding: 8px 16px 10px;
+    margin: 10px 0 12px;
+  }
+  .m3-code-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--dim);
+    margin-bottom: 6px;
+  }
+  .m3-rule { flex: 1; height: 1px; background: #232c40; }
+  .m3-quote {
+    border-left: 2px solid #45526e;
+    padding-left: 12px;
+    color: var(--muted);
+    margin: 10px 0;
+  }
+
+  /* Code lines + optional line numbers */
+  .code-lines { display: flex; flex-direction: column; }
+  .code-line { display: flex; gap: 12px; white-space: pre-wrap; word-break: break-word; }
+  .ln {
+    color: #465068;
+    width: 18px;
+    text-align: right;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .hide-ln .ln { display: none; }
+  .hide-copy .copy-btn { display: none; }
+
+  /* Table mockup inside full sample */
+  .md-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0;
+    font-size: 12.5px;
+  }
+  .md-table th, .md-table td {
+    border: 1px solid #293247;
+    padding: 5px 10px;
+    text-align: left;
+  }
+  .md-table th { background: rgba(122, 162, 247, 0.08); color: var(--cyan); font-weight: 600; }
+
+  /* Pros / Cons */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 14px;
+  }
+  .box {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px 15px;
+    font-size: 13px;
+  }
+  .box h4 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text);
+  }
+  .box ul { margin: 0; padding-left: 17px; color: var(--muted); }
+  .box li { margin-bottom: 4px; }
+
+  /* Comparison matrix */
+  .matrix {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin-top: 8px;
+  }
+  .matrix th, .matrix td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .matrix th { color: var(--muted); font-size: 12px; font-weight: 600; }
+  code.inline-doc {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: rgba(255,255,255,0.06);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+</style>
+</head>
+<body class="hide-ln">
+<div class="wrap">
+  <header>
+    <div class="eyebrow">PI-UI · MARKDOWN RENDERING SPEC</div>
+    <h1>自定义 Markdown 预览渲染方案</h1>
+    <p class="subtitle">
+      在 <code class="inline-doc">packages/pi-ui</code> 中原生扩展 <code class="inline-doc">Markdown</code> 渲染层：仅美化 Assistant 回复，不动用户气泡与思考块，支持流式输出零抖动与 <code class="inline-doc">/pi-ui markdown on|off</code> 随时切换。
+    </p>
+  </header>
+
+  <div class="toolbar">
+    <span class="tb-label">预览样本</span>
+    <div class="seg" id="sampleSeg">
+      <button class="active" data-sample="dart">你的 Flutter/Dart 真实回复</button>
+      <button data-sample="full">全元素排版（标题 / 列表 / 引用 / 表格）</button>
+    </div>
+
+    <div class="tb-spacer"></div>
+
+    <label class="toggle-pill">
+      <input type="checkbox" id="lnToggle" />
+      代码块行号
+    </label>
+    <label class="toggle-pill">
+      <input type="checkbox" id="copyToggle" checked />
+      右上角 [copy] 提示
+    </label>
+  </div>
+
+  <!-- Before -->
+  <section class="card before">
+    <div class="card-head">
+      <div class="card-title">
+        <span>现状 · Pi 原生 Markdown 渲染</span>
+        <span class="badge b-pink">保留 ``` 围栏与 - 列表</span>
+      </div>
+    </div>
+    <p class="card-desc">
+      粗体和反引号已解析，但代码块上下仍显示生硬的 <code class="inline-doc">```dart</code> / <code class="inline-doc">```</code>，列表前缀是 <code class="inline-doc">- </code>，三级标题保留 <code class="inline-doc">### </code>，行内代码没有胶囊底色。
+    </p>
+    <div class="term" id="viewBefore"></div>
+  </section>
+
+  <!-- M1 -->
+  <section class="card rec">
+    <div class="card-head">
+      <div class="card-title">
+        <span>方案 M1：左光轨编辑风（Editorial Rail）</span>
+        <span class="badge b-teal">推荐 · 与 pi-ui G3 / Rail 100% 同源</span>
+      </div>
+    </div>
+    <p class="card-desc">
+      Notion / Linear 现代文档质感：代码块改为<strong>左青色光轨 <code class="inline-doc">┃</code> + 24-bit 暗调微渐变底色 + 顶部语言栏</strong>；标题彻底去 <code class="inline-doc">#</code> 号，用 <code class="inline-doc">┃</code> / <code class="inline-doc">◆</code> / <code class="inline-doc">▸</code> 区分层级；列表升级为 <code class="inline-doc">• ◦ ▪</code> 与 <code class="inline-doc">✓ / ○</code> 任务勾选；行内代码加柔和深青胶囊。
+    </p>
+    <div class="term" id="viewM1"></div>
+    <div class="grid-2">
+      <div class="box">
+        <h4>设计亮点</h4>
+        <ul>
+          <li>和你的 <strong>G3 用户气泡</strong>、<strong>极简时间线</strong>、<strong>Rail 输入台</strong>属于同一套设计语言</li>
+          <li>没有左右双边框的局促感，窄屏下也能保持很宽的代码视野</li>
+          <li>标题层次（H1 纵条+底线 / H2 菱标 / H3 箭头）一眼扫清结构</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4>终端复制小提醒</h4>
+        <ul>
+          <li>代码块左侧有 1 列 <code class="inline-doc">┃</code> 光轨；若开启点击 <code class="inline-doc">[copy]</code> 可一键复制纯代码，或者也可以把代码块做成<strong>无左字符的纯底色卡片</strong>（类似 M3 那样方便鼠标直接拖选）</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- M2 -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <span>方案 M2：精密圆角卡片风（Glass Card）</span>
+        <span class="badge b-blue">与你当前的 Aurora Dock 圆角框最搭</span>
+      </div>
+    </div>
+    <p class="card-desc">
+      因为你当前在 <code class="inline-doc">pi-frame</code> 中启用的是 <strong><code class="inline-doc">dock</code>（圆角极光框）</strong>，M2 延续圆角卡片语言：代码块用 <code class="inline-doc">╭─ ◈ dart ─── [copy] ─╮</code> 闭合圆角框 + 暗底色；H1 用微底色徽章；引用块用细圆角卡片。
+    </p>
+    <div class="term" id="viewM2"></div>
+    <div class="grid-2">
+      <div class="box">
+        <h4>设计亮点</h4>
+        <ul>
+          <li>与 <code class="inline-doc">pi-frame</code> 的 <code class="inline-doc">dock</code> 圆角极光底座视觉高度呼应</li>
+          <li>代码块、引用块、正文边界极其清晰，适合技术排查/方案对比长回复</li>
+          <li>H1 徽章 + H2 虚底线 + H3 暮紫小方块，视觉焦点明确</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4>小权衡</h4>
+        <ul>
+          <li>每个代码块左右各占 2 列框线，且多行鼠标拖选容易带入 <code class="inline-doc">│</code>（建议配合 <code class="inline-doc">[copy]</code> 按钮一键复制）</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- M3 -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        <span>方案 M3：极净阅读风（Clean Prose）</span>
+        <span class="badge b-mauve">零边框干扰 · 鼠标拖选代码最纯净</span>
+      </div>
+    </div>
+    <p class="card-desc">
+      极致克制：代码块<strong>不画左右任何框线字符</strong>，仅用<strong>纯暗色背景面板 + 顶部极淡分隔线嵌入 <code class="inline-doc">dart</code> 标签</strong>；标题纯靠字色/粗细/底线分层；列表为精致小圆点 <code class="inline-doc">•</code>；行内代码配低饱和度柔底色。
+    </p>
+    <div class="term" id="viewM3"></div>
+    <div class="grid-2">
+      <div class="box">
+        <h4>设计亮点</h4>
+        <ul>
+          <li><strong>终端原生拖选 100% 纯净</strong>：代码块行首无 <code class="inline-doc">│</code>/<code class="inline-doc">┃</code>，直接用鼠标划选就能贴进编辑器</li>
+          <li>视觉噪音最低，长篇分析、文档阅读最不累眼</li>
+          <li>流式输出时宽度计算最简单，性能开销几乎为零</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4>小权衡</h4>
+        <ul>
+          <li>视觉冲击力比 M1/M2 更含蓄，依赖 24-bit 终端底色层次（Ghostty/Kitty/WezTerm 效果极佳）</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Matrix -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">横向对比与可自由组合项</div>
+    </div>
+    <table class="matrix">
+      <thead>
+        <tr>
+          <th>维度</th>
+          <th>M1 · 左光轨编辑风</th>
+          <th>M2 · 精密圆角卡片风</th>
+          <th>M3 · 极净阅读风</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>代码块形态</td>
+          <td>左光轨 <code class="inline-doc">┃</code> + 暗底色 + 顶栏</td>
+          <td>圆角闭合框 <code class="inline-doc">╭─╮</code> + 暗底色</td>
+          <td>纯暗底色块 + 顶细线（无边框字符）</td>
+        </tr>
+        <tr>
+          <td>标题样式</td>
+          <td><code class="inline-doc">┃</code> 底线 / <code class="inline-doc">◆</code> / <code class="inline-doc">▸</code></td>
+          <td>徽章 / 虚底线 / <code class="inline-doc">▪</code></td>
+          <td>亮白下划线 / 青粗体 / 浅灰粗体</td>
+        </tr>
+        <tr>
+          <td>鼠标直接拖选代码</td>
+          <td>会带 <code class="inline-doc">┃</code>（配一键 copy）</td>
+          <td>会带 <code class="inline-doc">│</code>（配一键 copy）</td>
+          <td><strong>100% 纯净无框线字符</strong></td>
+        </tr>
+        <tr>
+          <td>最搭的 pi-frame 皮肤</td>
+          <td>Rail Deck（双皮肤均佳）</td>
+          <td>Aurora Dock（圆角呼应）</td>
+          <td>百搭（极简偏好）</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="card-desc" style="margin:14px 0 0;">
+      提示：也可以自由混搭！例如 <strong>「M1 的标题/列表/行内代码 + M3 的纯底色无边框代码块 + 可点击 <code class="inline-doc">[copy]</code>」</strong>——既有高颜值又兼顾终端鼠标拖选纯净度。
+    </p>
+  </section>
+</div>
+
+<script>
+const DART_CODE_1 = [
+  `<span class="kw">void</span> <span class="fn">goCommunitySquare</span>() {`,
+  `  <span class="ty">NativeRouter</span>.<span class="fn">go</span>(`,
+  `    <span class="ty">AppRoutes</span>.communityHome,`,
+  `    param: {<span class="str">'tabs'</span>: currentGameKey},  <span class="cm">// currentGameKey 固定为 'csgo'</span>`,
+  `  );`,
+  `}`
+];
+const DART_CODE_2 = [
+  `<span class="ty">NativeRouter</span>.<span class="fn">goFlutter</span>(<span class="ty">AppRoutes</span>.communityHome, param: {<span class="str">'tabs'</span>: currentGameKey});`
+];
+const TS_CODE = [
+  `<span class="kw">export function</span> <span class="fn">renderCodeCard</span>(lang: <span class="ty">string</span>, lines: <span class="ty">string</span>[]): <span class="ty">string</span>[] {`,
+  `  <span class="kw">const</span> label = lang || <span class="str">"text"</span>;`,
+  `  <span class="kw">return</span> [<span class="fn">header</span>(label), ...lines.<span class="fn">map</span>(<span class="fn">paintSurface</span>)];`,
+  `}`
+];
+
+function codeLinesHtml(lines) {
+  return `<div class="code-lines">${lines.map((l, i) => `<div class="code-line"><span class="ln">${i + 1}</span><span>${l}</span></div>`).join("")}</div>`;
+}
+
+function renderCodeBlock(mode, lang, lines) {
+  if (mode === "before") {
+    return `<div style="margin:8px 0 12px;">
+      <div class="raw-fence">\`\`\`${lang}</div>
+      <div class="raw-code-body">${lines.map(l => `<div>${l}</div>`).join("")}</div>
+      <div class="raw-fence">\`\`\`</div>
+    </div>`;
+  }
+  if (mode === "m1") {
+    return `<div class="m1-code">
+      <div class="m1-code-top">
+        <span class="m1-lang">${lang}</span>
+        <span class="m1-copy copy-btn">⧉ copy</span>
+      </div>
+      ${codeLinesHtml(lines)}
+    </div>`;
+  }
+  if (mode === "m2") {
+    return `<div class="m2-code">
+      <div class="m2-code-head">
+        <span class="m2-lang">◈ ${lang}</span>
+        <span class="m1-copy copy-btn">⧉ copy</span>
+      </div>
+      <div class="m2-code-body">${codeLinesHtml(lines)}</div>
+    </div>`;
+  }
+  return `<div class="m3-code">
+    <div class="m3-code-head">
+      <span style="color:var(--cyan);">${lang}</span>
+      <span class="m3-rule"></span>
+      <span class="copy-btn" style="color:var(--dim);cursor:pointer;">copy</span>
+    </div>
+    ${codeLinesHtml(lines)}
+  </div>`;
+}
+
+function ic(mode, txt) {
+  const cls = mode === "before" ? "ic-raw" : mode === "m1" ? "ic-m1" : mode === "m2" ? "ic-m2" : "ic-m3";
+  return `<span class="${cls}">${txt}</span>`;
+}
+
+function bullet(mode, depth = 0) {
+  if (mode === "before") return `<span class="md-bullet" style="color:var(--cyan);">-</span>`;
+  const glyphs = ["•", "◦", "▪"];
+  const color = mode === "m1" ? "var(--teal)" : mode === "m2" ? "var(--blue)" : "#6e88a8";
+  return `<span class="md-bullet" style="color:${color};">${glyphs[depth] || "▪"}</span>`;
+}
+
+function renderDartSample(mode) {
+  return `
+    <div class="md-list">
+      <div class="md-li">${bullet(mode)}<div class="md-li-body">按钮：${ic(mode, "lib/page/me/message/widgets/fe_message_empty_page.dart:71")} → ${ic(mode, "onGoToCommunity")}</div></div>
+      <div class="md-li">${bullet(mode)}<div class="md-li-body">回调绑定：${ic(mode, "lib/page/me/message/page/message_list_reply_page.dart:114")} → ${ic(mode, "controller.goCommunitySquare")}</div></div>
+      <div class="md-li">${bullet(mode)}<div class="md-li-body">跳转实现 ${ic(mode, "lib/page/me/message/logic/message_list_reply_controller.dart:471")}：</div></div>
+    </div>
+    ${renderCodeBlock(mode, "dart", DART_CODE_1)}
+    <p class="md-p">测试反馈“找不到页面”的原因，我同意大概率出在跳转方式上：</p>
+    <div class="md-list">
+      <div class="md-li">${bullet(mode)}<div class="md-li-body">这里用的是 ${ic(mode, "NativeRouter.go('/community/home')")}，会把路由原样透传给原生 host app（MethodChannel），由原生路由表解析；</div></div>
+      <div class="md-li">${bullet(mode)}<div class="md-li-body">但社区广场是 Flutter 页面（${ic(mode, "CommunityHomePage")}，注册在 ${ic(mode, "lib/router/app_pages.dart:1119")}），原生侧并没有 ${ic(mode, "/community/home")} 这个原生路由，所以原生报“找不到页面”；</div></div>
+      <div class="md-li">${bullet(mode)}<div class="md-li-body">me 模块内其他跳 Flutter 页面的地方（如 ${ic(mode, "message_header_button.dart:31")}）用的都是 ${ic(mode, "NativeRouter.goFlutter(...)")}，由原生打开 Flutter 容器后走 GetX 路由解析。</div></div>
+    </div>
+    <p class="md-p">修复方式就是把 ${ic(mode, "NativeRouter.go")} 改成：</p>
+    ${renderCodeBlock(mode, "dart", DART_CODE_2)}
+  `;
+}
+
+function renderFullSample(mode) {
+  const h1 = mode === "before"
+    ? `<div class="raw-h1">路由跳转排查与修复方案</div>`
+    : mode === "m1"
+    ? `<div class="m1-h1">路由跳转排查与修复方案</div>`
+    : mode === "m2"
+    ? `<div class="m2-h1">✦ 路由跳转排查与修复方案</div>`
+    : `<div class="m3-h1">路由跳转排查与修复方案</div>`;
+
+  const h2 = mode === "before"
+    ? `<div class="raw-h2">根因定位</div>`
+    : mode === "m1"
+    ? `<div class="m1-h2">根因定位</div>`
+    : mode === "m2"
+    ? `<div class="m2-h2">根因定位</div>`
+    : `<div class="m3-h2">根因定位</div>`;
+
+  const h3 = mode === "before"
+    ? `<div class="raw-h3">### 改动检查清单</div>`
+    : mode === "m1"
+    ? `<div class="m1-h3">改动检查清单</div>`
+    : mode === "m2"
+    ? `<div class="m2-h3">改动检查清单</div>`
+    : `<div class="m3-h3">改动检查清单</div>`;
+
+  const quoteCls = mode === "before" ? "raw-quote" : mode === "m1" ? "m1-quote" : mode === "m2" ? "m2-quote" : "m3-quote";
+  const chkDone = mode === "before"
+    ? `<span style="color:var(--cyan);">[x]</span> `
+    : mode === "m1"
+    ? `<span style="color:var(--green);">✓</span> `
+    : mode === "m2"
+    ? `<span style="color:var(--green);">☑</span> `
+    : `<span style="color:var(--green);">✓</span> `;
+  const chkTodo = mode === "before"
+    ? `<span style="color:var(--cyan);">[ ]</span> `
+    : mode === "m1"
+    ? `<span style="color:var(--dim);">○</span> `
+    : mode === "m2"
+    ? `<span style="color:var(--dim);">☐</span> `
+    : `<span style="color:var(--dim);">○</span> `;
+
+  return `
+    ${h1}
+    <p class="md-p">通过排查 ${ic(mode, "message_list_reply_controller.dart")}，已确认页面跳转走错了原生通道。</p>
+    <div class="${quoteCls}">提示：Flutter 内部页面必须通过 <strong>NativeRouter.goFlutter</strong> 打开，直接调用 NativeRouter.go 会落入宿主原生路由表。</div>
+    ${h2}
+    <div class="md-list">
+      <div class="md-li">${bullet(mode, 0)}<div class="md-li-body"><strong>路由协议差异</strong>：原生通道与 Flutter 容器通道分离</div></div>
+      <div class="md-li md-li-indent">${bullet(mode, 1)}<div class="md-li-body">原调用：${ic(mode, "NativeRouter.go(AppRoutes.communityHome)")}</div></div>
+      <div class="md-li md-li-indent">${bullet(mode, 1)}<div class="md-li-body">正确调用：${ic(mode, "NativeRouter.goFlutter(AppRoutes.communityHome)")}</div></div>
+    </div>
+    ${renderCodeBlock(mode, "ts", TS_CODE)}
+    ${h3}
+    <div class="md-list">
+      <div class="md-li">${bullet(mode, 0)}<div class="md-li-body">${chkDone}核对 ${ic(mode, "app_pages.dart")} 路由注册</div></div>
+      <div class="md-li">${bullet(mode, 0)}<div class="md-li-body">${chkTodo}真机回归社区广场空态页点击跳转</div></div>
+    </div>
+    <table class="md-table">
+      <thead><tr><th>方法</th><th>目标容器</th><th>适用页面</th></tr></thead>
+      <tbody>
+        <tr><td>${ic(mode, "NativeRouter.go")}</td><td>宿主原生</td><td>原生 Activity / VC</td></tr>
+        <tr><td>${ic(mode, "NativeRouter.goFlutter")}</td><td>Flutter 容器</td><td>GetX Flutter 页面</td></tr>
+      </tbody>
+    </table>
+  `;
+}
+
+let currentSample = "dart";
+function renderAll() {
+  const fn = currentSample === "dart" ? renderDartSample : renderFullSample;
+  document.getElementById("viewBefore").innerHTML = fn("before");
+  document.getElementById("viewM1").innerHTML = fn("m1");
+  document.getElementById("viewM2").innerHTML = fn("m2");
+  document.getElementById("viewM3").innerHTML = fn("m3");
+}
+
+document.getElementById("sampleSeg").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-sample]");
+  if (!btn) return;
+  document.querySelectorAll("#sampleSeg button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  currentSample = btn.dataset.sample;
+  renderAll();
+});
+
+document.getElementById("lnToggle").addEventListener("change", e => {
+  document.body.classList.toggle("hide-ln", !e.target.checked);
+});
+document.getElementById("copyToggle").addEventListener("change", e => {
+  document.body.classList.toggle("hide-copy", !e.target.checked);
+});
+
+renderAll();
+</script>
+</body>
+</html>

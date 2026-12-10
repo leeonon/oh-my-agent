@@ -25,6 +25,10 @@ export interface PiUiConfig {
   layout: ChatLayout;
   /** Enable 24-bit diagonal semantic gradient background (G3) on user bubbles. */
   bubbleGradient: boolean;
+  /** Enable M2 Glass Card rich Markdown rendering for assistant replies. */
+  markdownPreview: boolean;
+  /** Show line numbers inside Markdown code block cards. */
+  codeLineNumbers: boolean;
   /** Custom colours for thinking / tool names (theme tokens). */
   colors?: PiUiColors;
 
@@ -38,7 +42,15 @@ export interface PiUiConfig {
   thinkingLines: number;
 }
 
-export const DENSITY_PRESETS: Record<Density, Partial<Omit<PiUiConfig, "density" | "layout" | "bubbleGradient" | "colors">>> = {
+export const DENSITY_PRESETS: Record<
+  Density,
+  Partial<
+    Omit<
+      PiUiConfig,
+      "density" | "layout" | "bubbleGradient" | "markdownPreview" | "codeLineNumbers" | "colors"
+    >
+  >
+> = {
   minimal: {
     collapsedResultLines: 0,
     thinkingLines: 1,
@@ -74,6 +86,8 @@ const DEFAULT_CONFIG: PiUiConfig = {
   density: "minimal",
   layout: "chat",
   bubbleGradient: true,
+  markdownPreview: true,
+  codeLineNumbers: true,
   minimalStyle: "name",
   collapsedResultLines: 0,
   statsPlacement: "bottom-left",
@@ -113,6 +127,8 @@ function persist(): void {
     density: current.density,
     layout: current.layout,
     bubbleGradient: current.bubbleGradient,
+    markdownPreview: current.markdownPreview,
+    codeLineNumbers: current.codeLineNumbers,
   };
   if (current.colors) out.colors = current.colors;
   writeFileSync(configPath(), `${JSON.stringify(out, null, 2)}\n`);
@@ -162,6 +178,12 @@ export function loadConfig(): void {
     }
     if (typeof record.bubbleGradient === "boolean") {
       next.bubbleGradient = record.bubbleGradient;
+    }
+    if (typeof record.markdownPreview === "boolean") {
+      next.markdownPreview = record.markdownPreview;
+    }
+    if (typeof record.codeLineNumbers === "boolean") {
+      next.codeLineNumbers = record.codeLineNumbers;
     }
 
     const colors = record.colors as Record<string, unknown> | undefined;
@@ -221,5 +243,15 @@ export function setLayout(layout: ChatLayout): void {
 
 export function setBubbleGradient(enabled: boolean): void {
   store().current = { ...getConfig(), bubbleGradient: enabled };
+  persist();
+}
+
+export function setMarkdownPreview(enabled: boolean): void {
+  store().current = { ...getConfig(), markdownPreview: enabled };
+  persist();
+}
+
+export function setCodeLineNumbers(enabled: boolean): void {
+  store().current = { ...getConfig(), codeLineNumbers: enabled };
   persist();
 }

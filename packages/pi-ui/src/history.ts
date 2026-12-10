@@ -28,6 +28,7 @@ import {
   upsertTurnTool,
 } from "./minimal-turn.ts";
 import { getActiveTui, setActiveTui } from "./welcome/index.ts";
+import { bumpMarkdownRenderRevision, getMarkdownRenderRevision } from "./markdown-preview.ts";
 import type { TUI } from "@earendil-works/pi-tui";
 
 const MARK = Symbol.for("pi-ui.history.marked");
@@ -350,7 +351,10 @@ function installHistoryPatches(): void {
           const turnVer =
             !isTool && config.density === "minimal" ? (getTurnForComponent(this)?.version ?? 0) : 0;
           const ver = (this[RENDER_VER] as number | undefined) ?? 0;
-          const sig = `${width}|${config.density}|${this.expanded ? 1 : 0}|${this.outputPad ?? 1}|${ver}|${turnVer}`;
+          const mdVer = !isTool
+            ? `${config.markdownPreview ? 1 : 0}:${config.codeLineNumbers ? 1 : 0}:${getMarkdownRenderRevision()}`
+            : "";
+          const sig = `${width}|${config.density}|${this.expanded ? 1 : 0}|${this.outputPad ?? 1}|${ver}|${turnVer}|${mdVer}`;
           const cached = this[RENDER_CACHE] as RenderCacheEntry | undefined;
           if (cached && cached.sig === sig) {
             return cached.lines;
@@ -430,6 +434,7 @@ export function refreshAllComponents(): void {
   if (!tui) return;
 
   resetAllTurns();
+  bumpMarkdownRenderRevision();
   const visited = new Set<object>();
 
   const walk = (node: unknown, depth: number): void => {
