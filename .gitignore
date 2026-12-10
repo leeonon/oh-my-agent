@@ -13,3 +13,7 @@ Thumbs.db
 
 commands/
 
+# Local UI design spec previews (keep locally, do not commit)
+packages/pi-ui/docs/
+packages/pi-frame/docs/
+
